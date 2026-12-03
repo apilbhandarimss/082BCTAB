@@ -43,6 +43,12 @@ export interface Project {
   stars: number;
   starredBy: string[]; // List of UIDs who starred it
   createdAt: any;
+  displayMode?: string;
+  keyFeatures?: string[];
+  githubUrl?: string;
+  githubLink?: string;
+  liveUrl?: string;
+  collaborators?: string[];
 }
 
 export interface ClassEvent {

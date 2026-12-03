@@ -12,13 +12,14 @@ import {
 import { doc, setDoc, getDoc } from "firebase/firestore";
 import { auth, db } from "../lib/firebase";
 import { parsePcampusEmail, validatePcampusEmail } from "../utils/helpers";
-import { Key, Mail, User as UserIcon, ShieldAlert, Sparkles, HelpCircle, MailCheck } from "lucide-react";
+import { Key, Mail, User as UserIcon, ShieldAlert, Sparkles, HelpCircle, MailCheck, ArrowLeft } from "lucide-react";
 
 interface AuthScreenProps {
   onSuccess: () => void;
+  onBack?: () => void;
 }
 
-export default function AuthScreen({ onSuccess }: AuthScreenProps) {
+export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
   const [isRegister, setIsRegister] = useState(false);
   const [isReset, setIsReset] = useState(false);
   const [email, setEmail] = useState("");
@@ -256,6 +257,16 @@ export default function AuthScreen({ onSuccess }: AuthScreenProps) {
   return (
     <div className="min-h-screen bg-[#FDFDFD] flex flex-col items-center justify-center p-6">
       <div className="w-full max-w-md border border-[#E5E5E5] hover:border-[#111111] p-8 bg-white transition-all duration-300">
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="mb-4 inline-flex items-center gap-1.5 text-[10px] font-sans font-bold uppercase tracking-widest text-[#8A8A8A] hover:text-[#111111] transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Home
+          </button>
+        )}
 
         {/* Brand Banner */}
         <div className="text-center mb-8 border-b border-[#E5E5E5] pb-6">

@@ -4,7 +4,7 @@ import { doc, getDoc, setDoc } from "firebase/firestore";
 import { auth, db } from "./lib/firebase";
 import { UserProfile, UserRole } from "./types";
 import { parsePcampusEmail } from "./utils/helpers";
-import { Analytics } from "@vercel/analytics/react";
+const Analytics = () => null;
 import AuthScreen from "./components/AuthScreen";
 import Navbar from "./components/Navbar";
 import HomeView from "./components/HomeView";
@@ -24,6 +24,7 @@ export default function App() {
   const [sendingVerification, setSendingVerification] = useState<boolean>(false);
   const [checkingVerification, setCheckingVerification] = useState<boolean>(false);
   const [isVerified, setIsVerified] = useState<boolean>(false);
+  const [showAuth, setShowAuth] = useState<boolean>(false);
 
   const handleResendVerification = async () => {
     if (!auth.currentUser) return;
@@ -123,6 +124,7 @@ export default function App() {
         const freshUser = auth.currentUser;
         setUser(freshUser);
         setIsVerified(freshUser?.emailVerified ?? false);
+        setShowAuth(false);
         if (freshUser?.emailVerified) {
           await fetchProfileAndRole(freshUser.uid, freshUser.email || "");
         }
@@ -170,11 +172,49 @@ export default function App() {
   }
 
   if (!user) {
+    if (showAuth) {
+      return (
+        <>
+          <AuthScreen onSuccess={() => setShowAuth(false)} onBack={() => setShowAuth(false)} />
+          <Analytics />
+        </>
+      );
+    }
+
     return (
-      <>
-        <AuthScreen onSuccess={() => {}} />
+      <div className="min-h-screen bg-white flex flex-col">
+        <Navbar
+          currentTab="home"
+          onNavigate={(tab) => {
+            if (tab !== "home") {
+              setShowAuth(true);
+            }
+          }}
+          userProfile={null}
+          userRole="student"
+          isAuthenticated={false}
+          onOpenAuth={() => setShowAuth(true)}
+          onSignOut={handleSignOut}
+        />
+        <main className="flex-1 pb-16 bg-white">
+          <HomeView
+            onNavigate={setCurrentTab}
+            isAuthenticated={false}
+            onOpenAuth={() => setShowAuth(true)}
+          />
+        </main>
+        <footer className="border-t border-[#E5E5E5] bg-[#FFFFFF] py-6 text-center font-serif text-xs text-[#8A8A8A]">
+          <div className="max-w-6xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div>&copy; 2026, Pulchowk Campus BCT AB. All Rights Reserved.</div>
+            <div className="flex gap-4">
+              <span className="font-bold text-[#111111]">Maintained by Apil Bhandari</span>
+              <span>•</span>
+              <span>Local Time: {new Date().toLocaleDateString()}</span>
+            </div>
+          </div>
+        </footer>
         <Analytics />
-      </>
+      </div>
     );
   }
 

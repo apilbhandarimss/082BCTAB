@@ -176,7 +176,7 @@ button:hover {
             </p>
           </div>
           <div className="flex items-center gap-3">
-            
+            <a
               href={`/showcase/${uid}`}
               target="_blank"
               rel="noopener noreferrer"

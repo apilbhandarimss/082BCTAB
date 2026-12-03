@@ -22,6 +22,7 @@ export default function HomeView({ onNavigate, isAuthenticated, onOpenAuth }: Ho
   const activeImages = SLIDESHOW_IMAGES.length > 0 ? SLIDESHOW_IMAGES : ["pp.jpg"];
 
   useEffect(() => {
+    if (!isAuthenticated) return;
     async function fetchStats() {
       try {
         const [usersSnap, projectsSnap, eventsSnap] = await Promise.all([
@@ -35,7 +36,7 @@ export default function HomeView({ onNavigate, isAuthenticated, onOpenAuth }: Ho
       }
     }
     fetchStats();
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     if (activeImages.length <= 1) return;

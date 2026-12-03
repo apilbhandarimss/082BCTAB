@@ -1,5 +1,5 @@
 import React from "react";
-import { LogOut } from "lucide-react";
+import { LogOut, LogIn } from "lucide-react";
 import { UserProfile, UserRole } from "../types";
 
 interface NavbarProps {
@@ -8,6 +8,8 @@ interface NavbarProps {
   userProfile: UserProfile | null;
   userRole: UserRole;
   onSignOut: () => void;
+  isAuthenticated?: boolean;
+  onOpenAuth?: () => void;
 }
 
 export default function Navbar({
@@ -16,6 +18,8 @@ export default function Navbar({
   userProfile,
   userRole,
   onSignOut,
+  isAuthenticated = true,
+  onOpenAuth,
 }: NavbarProps) {
   const showAdmin = ["admin", "moderator"].includes(userRole);
 
@@ -107,14 +111,25 @@ export default function Navbar({
             </div>
           )}
 
-          <button
-            onClick={onSignOut}
-            className="bg-[#111111] text-white px-4 py-2.5 text-xs font-sans font-bold uppercase tracking-widest rounded-[2px] border border-[#111111] hover:bg-white hover:text-[#111111] hover:shadow-[3px_3px_0px_0px_rgba(17,17,17,1)] active:translate-x-0.5 active:translate-y-0.5 active:shadow-[1px_1px_0px_0px_rgba(17,17,17,1)] transition-all flex items-center gap-1.5"
-            title="Log out of Class Portal"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Logout</span>
-          </button>
+          {isAuthenticated ? (
+            <button
+              onClick={onSignOut}
+              className="bg-[#111111] text-white px-4 py-2.5 text-xs font-sans font-bold uppercase tracking-widest rounded-[2px] border border-[#111111] hover:bg-white hover:text-[#111111] hover:shadow-[3px_3px_0px_0px_rgba(17,17,17,1)] active:translate-x-0.5 active:translate-y-0.5 active:shadow-[1px_1px_0px_0px_rgba(17,17,17,1)] transition-all flex items-center gap-1.5"
+              title="Log out of Class Portal"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Logout</span>
+            </button>
+          ) : (
+            <button
+              onClick={onOpenAuth}
+              className="bg-[#111111] text-[#F4C430] px-4 py-2.5 text-xs font-sans font-bold uppercase tracking-widest rounded-[2px] border border-[#111111] hover:bg-[#F4C430] hover:text-[#111111] hover:shadow-[3px_3px_0px_0px_rgba(17,17,17,1)] active:translate-x-0.5 active:translate-y-0.5 active:shadow-[1px_1px_0px_0px_rgba(17,17,17,1)] transition-all flex items-center gap-1.5"
+              title="Sign in to Class Portal"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Login</span>
+            </button>
+          )}
         </div>
 
       </div>
