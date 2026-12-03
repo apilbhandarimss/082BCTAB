@@ -22,7 +22,6 @@ export default function HomeView({ onNavigate, isAuthenticated, onOpenAuth }: Ho
   const activeImages = SLIDESHOW_IMAGES.length > 0 ? SLIDESHOW_IMAGES : ["pp.jpg"];
 
   useEffect(() => {
-    if (!isAuthenticated) return;
     async function fetchStats() {
       try {
         const [usersSnap, projectsSnap, eventsSnap] = await Promise.all([
@@ -31,8 +30,10 @@ export default function HomeView({ onNavigate, isAuthenticated, onOpenAuth }: Ho
           getDocs(collection(db, "events")),
         ]);
         setStats({ students: usersSnap.size, projects: projectsSnap.size, events: eventsSnap.size });
-      } catch (err) {
-        console.error("Error fetching homepage stats:", err);
+      } catch (err: any) {
+        if (err?.code !== "permission-denied") {
+          console.error("Error fetching homepage stats:", err);
+        }
       }
     }
     fetchStats();
@@ -65,8 +66,7 @@ export default function HomeView({ onNavigate, isAuthenticated, onOpenAuth }: Ho
   };
 
   const handleNavigate = (tab: string) => {
-    if (isAuthenticated) onNavigate(tab);
-    else onOpenAuth();
+    onNavigate(tab);
   };
 
   return (

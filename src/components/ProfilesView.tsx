@@ -10,6 +10,7 @@ interface ProfilesViewProps {
   currentUserProfile: UserProfile | null;
   currentUserRole: UserRole;
   onRefreshProfile: () => void;
+  isAuthenticated?: boolean;
 }
 function slugify(name: string) {
   return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
@@ -19,11 +20,13 @@ export default function ProfilesView({
   currentUserProfile,
   currentUserRole,
   onRefreshProfile,
+  isAuthenticated = true,
 }: ProfilesViewProps) {
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
   const [roles, setRoles] = useState<Record<string, UserRole>>({});
   const [myProjects, setMyProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
+  const [permissionDenied, setPermissionDenied] = useState(false);
   const [removingUid, setRemovingUid] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<"clan" | "my-profile">("clan");
@@ -134,31 +137,44 @@ h1 {
   const loadProfiles = async () => {
     try {
       setLoading(true);
-      const [usersSnap, rolesSnap, projectsSnap] = await Promise.all([
-        getDocs(collection(db, "users")),
-        getDocs(collection(db, "roles")),
-        getDocs(query(collection(db, "projects"), where("ownerUid", "==", currentUserUid))),
-      ]);
+      setPermissionDenied(false);
 
+      const usersSnap = await getDocs(collection(db, "users"));
       const usersList: UserProfile[] = [];
       usersSnap.forEach((docSnap) => {
         usersList.push({ uid: docSnap.id, ...docSnap.data() } as UserProfile);
       });
       setProfiles(usersList);
 
-      const rolesMap: Record<string, UserRole> = {};
-      rolesSnap.forEach((docSnap) => {
-        rolesMap[docSnap.id] = docSnap.data().role as UserRole;
-      });
-      setRoles(rolesMap);
+      try {
+        const rolesSnap = await getDocs(collection(db, "roles"));
+        const rolesMap: Record<string, UserRole> = {};
+        rolesSnap.forEach((docSnap) => {
+          rolesMap[docSnap.id] = docSnap.data().role as UserRole;
+        });
+        setRoles(rolesMap);
+      } catch (roleErr) {
+        console.warn("Could not load roles:", roleErr);
+      }
 
-      const projs: Project[] = [];
-      projectsSnap.forEach((docSnap) => {
-        projs.push({ id: docSnap.id, ...docSnap.data() } as Project);
-      });
-      setMyProjects(projs);
-    } catch (err) {
-      console.error("Error loading profile elements:", err);
+      if (isAuthenticated && currentUserUid) {
+        const projectsSnap = await getDocs(
+          query(collection(db, "projects"), where("ownerUid", "==", currentUserUid))
+        );
+        const projs: Project[] = [];
+        projectsSnap.forEach((docSnap) => {
+          projs.push({ id: docSnap.id, ...docSnap.data() } as Project);
+        });
+        setMyProjects(projs);
+      } else {
+        setMyProjects([]);
+      }
+    } catch (err: any) {
+      if (err?.code === "permission-denied") {
+        setPermissionDenied(true);
+      } else {
+        console.error("Error loading profile elements:", err);
+      }
     } finally {
       setLoading(false);
     }
@@ -345,8 +361,8 @@ const handleVisitWebsite = (profile: UserProfile) => {
   };
 
   const displayedProfiles = profiles
-    .filter((p) => p.name.toLowerCase().includes(searchQuery.toLowerCase()))
-    .sort((a, b) => (sortAlpha ? a.name.localeCompare(b.name) : 0));
+    .filter((p) => (p.name || "").toLowerCase().includes(searchQuery.toLowerCase()))
+    .sort((a, b) => (sortAlpha ? (a.name || "").localeCompare(b.name || "") : 0));
 
   return (
     <div className="max-w-7xl mx-auto py-12 px-6 font-serif text-[#111111] animate-fade-in">
@@ -472,10 +488,12 @@ const handleVisitWebsite = (profile: UserProfile) => {
           <h2 className="text-3xl font-serif font-bold text-[#111111]">{viewMode === "clan" ? "The Clan" : "My Base Center"}</h2>
           <p className="text-sm italic text-[#8A8A8A]">{viewMode === "clan" ? "Connecting every active node in our circle." : "Refine your profile, projects, and showcase."}</p>
         </div>
-        <div className="flex items-center gap-3 font-sans">
-          <button onClick={() => { setViewMode("clan"); setActiveSandbox(null); }} className={`px-4 py-2 text-xs font-bold uppercase tracking-widest transition-all rounded-[2px] ${viewMode === "clan" && !activeSandbox ? "bg-[#111111] text-white" : "border border-[#E5E5E5] text-[#111111] hover:border-[#111111]"}`}>The Clan</button>
-          <button onClick={() => setViewMode("my-profile")} className={`px-4 py-2 text-xs font-bold uppercase tracking-widest transition-all rounded-[2px] ${viewMode === "my-profile" ? "bg-[#111111] text-white" : "border border-[#E5E5E5] text-[#111111] hover:border-[#111111]"}`}>My Profile</button>
-        </div>
+        {isAuthenticated && (
+          <div className="flex items-center gap-3 font-sans">
+            <button onClick={() => { setViewMode("clan"); setActiveSandbox(null); }} className={`px-4 py-2 text-xs font-bold uppercase tracking-widest transition-all rounded-[2px] ${viewMode === "clan" && !activeSandbox ? "bg-[#111111] text-white" : "border border-[#E5E5E5] text-[#111111] hover:border-[#111111]"}`}>The Clan</button>
+            <button onClick={() => setViewMode("my-profile")} className={`px-4 py-2 text-xs font-bold uppercase tracking-widest transition-all rounded-[2px] ${viewMode === "my-profile" ? "bg-[#111111] text-white" : "border border-[#E5E5E5] text-[#111111] hover:border-[#111111]"}`}>My Profile</button>
+          </div>
+        )}
       </div>
 
       {viewMode === "clan" && (
@@ -503,6 +521,10 @@ const handleVisitWebsite = (profile: UserProfile) => {
         <>
           {loading ? (
             <div className="text-center font-sans text-xs uppercase tracking-widest py-12 text-[#8A8A8A]">Assembling network directory...</div>
+          ) : permissionDenied ? (
+            <div className="text-center font-serif py-12 text-[#8A8A8A] italic border border-dashed border-[#E5E5E5] bg-[#F9F9F9] px-6">
+              Public directory reads are blocked by Firestore security rules. Update <code className="font-mono text-xs not-italic text-[#111111]">firestore.rules</code> to allow public reads on <code className="font-mono text-xs not-italic text-[#111111]">users</code>, <code className="font-mono text-xs not-italic text-[#111111]">roles</code>, and <code className="font-mono text-xs not-italic text-[#111111]">showcases</code> to display profiles to visitors without an account.
+            </div>
           ) : profiles.length === 0 ? (
             <div className="text-center font-serif py-12 text-[#8A8A8A] italic border border-dashed border-[#E5E5E5] bg-[#F9F9F9]">No active members found.</div>
           ) : displayedProfiles.length === 0 ? (
@@ -533,20 +555,22 @@ const handleVisitWebsite = (profile: UserProfile) => {
                         {profile.socials?.github && <a href={`https://github.com/${profile.socials.github}`} target="_blank" rel="noreferrer" className="text-[#8A8A8A] hover:text-[#111111]"><Github className="w-4 h-4" /></a>}
                         {profile.socials?.linkedin && <a href={`https://linkedin.com/in/${profile.socials.linkedin}`} target="_blank" rel="noreferrer" className="text-[#8A8A8A] hover:text-[#111111]"><Linkedin className="w-4 h-4" /></a>}
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className={`grid gap-2 ${isAuthenticated ? "grid-cols-2" : "grid-cols-1"}`}>
                         <button
                           onClick={() => handleVisitWebsite(profile)}
                           className="bg-white hover:bg-[#F9F9F9] text-[#111111] border border-[#E5E5E5] hover:border-[#111111] py-2 text-[9px] font-sans font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-1 rounded-[2px]"
                         >
                           <Globe className="w-3.5 h-3.5" />Visit Website
                         </button>
-                        {!isMe ? (
-                          <button onClick={() => setChatTarget({ uid: profile.uid, name: profile.name })} className="bg-[#111111] text-white py-2 text-[9px] font-sans font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-1 rounded-[2px]"><MessageSquare className="w-3.5 h-3.5" />Chat 1:1</button>
-                        ) : (
-                          <button onClick={() => setViewMode("my-profile")} className="border border-dashed border-[#111111] text-[#111111] bg-amber-50 hover:bg-amber-100 flex items-center justify-center py-2 text-[9px] font-sans font-bold uppercase tracking-widest transition-all rounded-[2px]">Edit Space</button>
+                        {isAuthenticated && (
+                          !isMe ? (
+                            <button onClick={() => setChatTarget({ uid: profile.uid, name: profile.name })} className="bg-[#111111] text-white py-2 text-[9px] font-sans font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-1 rounded-[2px]"><MessageSquare className="w-3.5 h-3.5" />Chat 1:1</button>
+                          ) : (
+                            <button onClick={() => setViewMode("my-profile")} className="border border-dashed border-[#111111] text-[#111111] bg-amber-50 hover:bg-amber-100 flex items-center justify-center py-2 text-[9px] font-sans font-bold uppercase tracking-widest transition-all rounded-[2px]">Edit Space</button>
+                          )
                         )}
                       </div>
-                      {canRemove && <button onClick={() => handleRemoveProfile(profile.uid, profile.email)} disabled={removingUid === profile.uid} className="w-full mt-2 border border-red-600 text-red-600 hover:bg-red-600 hover:text-white py-2 text-[9px] font-sans font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-1 rounded-[2px]"><UserX className="w-3.5 h-3.5" />Eject Node</button>}
+                      {isAuthenticated && canRemove && <button onClick={() => handleRemoveProfile(profile.uid, profile.email)} disabled={removingUid === profile.uid} className="w-full mt-2 border border-red-600 text-red-600 hover:bg-red-600 hover:text-white py-2 text-[9px] font-sans font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-1 rounded-[2px]"><UserX className="w-3.5 h-3.5" />Eject Node</button>}
                     </div>
                   </div>
                 );
@@ -556,7 +580,7 @@ const handleVisitWebsite = (profile: UserProfile) => {
         </>
       )}
 
-      {viewMode === "my-profile" && (
+      {isAuthenticated && viewMode === "my-profile" && (
         <div className="space-y-8 animate-fade-in">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-12 bg-[#F9F9F9] p-8 border border-[#E5E5E5]">
             <div className="lg:col-span-2">

@@ -32,8 +32,10 @@ export default function AboutView() {
           list.push({ id: docSnap.id, ...docSnap.data() } as Project);
         });
         setProjects(list);
-      } catch (err) {
-        console.error("Error loading timeline metrics:", err);
+      } catch (err: any) {
+        if (err?.code !== "permission-denied") {
+          console.error("Error loading timeline metrics:", err);
+        }
       } finally {
         setLoading(false);
       }

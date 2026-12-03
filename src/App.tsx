@@ -181,12 +181,18 @@ export default function App() {
       );
     }
 
+    const activePublicTab = ["home", "about", "profiles", "events", "explore"].includes(currentTab)
+      ? currentTab
+      : "home";
+
     return (
       <div className="min-h-screen bg-white flex flex-col">
         <Navbar
-          currentTab="home"
+          currentTab={activePublicTab}
           onNavigate={(tab) => {
-            if (tab !== "home") {
+            if (["home", "about", "profiles", "events", "explore"].includes(tab)) {
+              setCurrentTab(tab);
+            } else {
               setShowAuth(true);
             }
           }}
@@ -197,11 +203,37 @@ export default function App() {
           onSignOut={handleSignOut}
         />
         <main className="flex-1 pb-16 bg-white">
-          <HomeView
-            onNavigate={setCurrentTab}
-            isAuthenticated={false}
-            onOpenAuth={() => setShowAuth(true)}
-          />
+          {activePublicTab === "home" && (
+            <HomeView
+              onNavigate={setCurrentTab}
+              isAuthenticated={false}
+              onOpenAuth={() => setShowAuth(true)}
+            />
+          )}
+          {activePublicTab === "about" && <AboutView />}
+          {activePublicTab === "profiles" && (
+            <ProfilesView
+              currentUserUid=""
+              currentUserProfile={null}
+              currentUserRole="student"
+              onRefreshProfile={() => {}}
+              isAuthenticated={false}
+            />
+          )}
+          {activePublicTab === "events" && (
+            <EventsView
+              currentUserUid=""
+              currentUserEmail=""
+              currentUserRole="student"
+            />
+          )}
+          {activePublicTab === "explore" && (
+            <ExploreView
+              currentUserUid=""
+              isAuthenticated={false}
+              onOpenAuth={() => setShowAuth(true)}
+            />
+          )}
         </main>
         <footer className="border-t border-[#E5E5E5] bg-[#FFFFFF] py-6 text-center font-serif text-xs text-[#8A8A8A]">
           <div className="max-w-6xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">

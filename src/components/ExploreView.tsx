@@ -7,11 +7,13 @@ import { calculateProjectScore } from "../utils/helpers";
 
 interface ExploreViewProps {
   currentUserUid: string;
+  isAuthenticated?: boolean;
+  onOpenAuth?: () => void;
 }
 
 type SortType = "weighted" | "stars" | "recent";
 
-export default function ExploreView({ currentUserUid }: ExploreViewProps) {
+export default function ExploreView({ currentUserUid, isAuthenticated = true, onOpenAuth }: ExploreViewProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [sortMethod, setSortMethod] = useState<SortType>("weighted");
@@ -27,8 +29,10 @@ export default function ExploreView({ currentUserUid }: ExploreViewProps) {
         list.push({ id: docSnap.id, ...docSnap.data() } as Project);
       });
       setProjects(list);
-    } catch (err) {
-      console.error("Error loading explore projects:", err);
+    } catch (err: any) {
+      if (err?.code !== "permission-denied") {
+        console.error("Error loading explore projects:", err);
+      }
     } finally {
       setLoading(false);
     }
@@ -39,6 +43,10 @@ export default function ExploreView({ currentUserUid }: ExploreViewProps) {
   }, []);
 
   const handleToggleStar = async (project: Project) => {
+    if (!isAuthenticated || !currentUserUid) {
+      onOpenAuth?.();
+      return;
+    }
     try {
       const isStarred = (project.starredBy || []).includes(currentUserUid);
       const nextStarredBy = isStarred
@@ -71,9 +79,9 @@ export default function ExploreView({ currentUserUid }: ExploreViewProps) {
   const filteredProjects = projects
     .filter((p) => {
       const matchesSearch =
-        p.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        p.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        p.ownerName.toLowerCase().includes(searchQuery.toLowerCase());
+        (p.title || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (p.description || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (p.ownerName || "").toLowerCase().includes(searchQuery.toLowerCase());
       const matchesTag = !selectedTag || (p.tags || []).includes(selectedTag);
       return matchesSearch && matchesTag;
     })

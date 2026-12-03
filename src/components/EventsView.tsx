@@ -45,8 +45,10 @@ export default function EventsView({
         list.push({ id: docSnap.id, ...docSnap.data() } as ClassEvent);
       });
       setEvents(list);
-    } catch (err) {
-      console.error("Error loading events:", err);
+    } catch (err: any) {
+      if (err?.code !== "permission-denied") {
+        console.error("Error loading events:", err);
+      }
     } finally {
       setLoading(false);
     }
@@ -91,7 +93,7 @@ export default function EventsView({
 
   const handleSubmitEvent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !date || !description.trim()) return;
+    if (!canManage || !title.trim() || !date || !description.trim()) return;
 
     try {
       const eventId = `event_${Date.now()}`;
@@ -126,6 +128,7 @@ export default function EventsView({
   };
 
   const handleDeleteEvent = async (id: string) => {
+    if (!canManage) return;
     if (confirm("Are you sure you want to permanently delete this event?")) {
       try {
         await deleteDoc(doc(db, "events", id));
