@@ -236,6 +236,14 @@ export default function ChatModal({
     return null;
   }, [peers, selectedUid, targetUid, targetName]);
 
+  const peersByUid = useMemo(() => {
+    const map: Record<string, UserProfile> = {};
+    peers.forEach((p) => {
+      map[p.uid] = p;
+    });
+    return map;
+  }, [peers]);
+
   const activeChatId = !isClassChannel && activePeer ? makeChatId(currentUid, activePeer.uid) : null;
   const isMuted = activeChatId ? !!mutedChats[activeChatId] : false;
   const isReported = activeChatId ? !!reportedChats[activeChatId] : false;
@@ -418,6 +426,11 @@ export default function ChatModal({
             audioDuration: data.audioDuration,
           });
         });
+        msgs.sort((a, b) => {
+          const ta = toMillis(a.timestamp) || Date.now();
+          const tb = toMillis(b.timestamp) || Date.now();
+          return ta - tb;
+        });
         setMessages(msgs);
         setLoadingThread(false);
 
@@ -456,13 +469,18 @@ export default function ChatModal({
     return () => unsubscribe();
   }, [isClassChannel, activeChatId, activePeer?.uid, currentUid]);
 
-  // Scroll ONLY the internal messages pane (never scrollIntoView on ancestors)
-  useEffect(() => {
+  const scrollThreadToBottom = () => {
     const container = messagesContainerRef.current;
     if (container) {
       container.scrollTop = container.scrollHeight;
     }
-  }, [messages, loadingThread]);
+  };
+
+  // Scroll ONLY the internal messages pane (never scrollIntoView on ancestors)
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(scrollThreadToBottom);
+    return () => window.cancelAnimationFrame(raf);
+  }, [messages, loadingThread, selectedUid]);
 
   const filterText = (input: string): string => {
     let clean = input;
@@ -850,7 +868,7 @@ export default function ChatModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-[var(--bg-canvas)] w-full max-w-5xl h-[100dvh] md:h-[82vh] md:max-h-[820px] border-0 md:border border-[var(--border-hairline)] rounded-none md:rounded-lg shadow-2xl overflow-hidden grid grid-cols-1 md:grid-cols-[310px_1fr]">
+      <div className="bg-[var(--bg-canvas)] w-full max-w-5xl h-[100dvh] md:h-[82vh] md:max-h-[820px] border-0 md:border border-[var(--border-hairline)] rounded-none md:rounded-lg shadow-2xl overflow-hidden grid grid-cols-1 grid-rows-[minmax(0,1fr)] md:grid-cols-[310px_1fr]">
         {/* Left Pane: Inbox Sidebar */}
         <aside
           className={`bg-[var(--bg-surface)] md:border-r border-[var(--border-hairline)] flex flex-col min-h-0 ${
@@ -1289,7 +1307,7 @@ export default function ChatModal({
               {/* Messages Stream */}
               <div
                 ref={messagesContainerRef}
-                className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5"
+                className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 py-4"
               >
                 {!isClassChannel && isMuted && activePeer ? (
                   <div className="h-full flex flex-col items-center justify-center text-center p-6">
@@ -1328,81 +1346,153 @@ export default function ChatModal({
                     </p>
                   </div>
                 ) : (
-                  groupedMessages.map((group) => (
-                    <div key={group.day} className="space-y-3">
-                      <div className="flex items-center justify-center">
-                        <span className="text-[11px] font-medium text-[var(--text-muted)] px-2.5 py-0.5 bg-[var(--bg-subtle)] rounded-sm">
-                          {group.day}
-                        </span>
-                      </div>
-
-                      {group.items.map((msg) => {
-                        const isMe = msg.senderUid === currentUid;
-                        const roleTag = msg.senderRole ? ROLE_LABEL_MAP[msg.senderRole] : undefined;
-                        return (
-                          <div
-                            key={msg.id}
-                            className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
-                          >
-                            {isClassChannel && !isMe && (
-                              <div className="flex items-center gap-1.5 mb-1 px-1 text-[11px]">
-                                <span className="font-medium text-[var(--text-primary)]">
-                                  {msg.senderName}
-                                </span>
-                                {roleTag && (
-                                  <span className="font-mono text-[10px] text-[var(--accent-ink)]">
-                                    · {roleTag}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                            <div
-                              className={`max-w-[85%] sm:max-w-[72%] px-3.5 py-2.5 rounded-lg text-sm leading-relaxed break-words whitespace-pre-wrap space-y-2 ${
-                                isMe
-                                  ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
-                                  : "bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
-                              }`}
-                            >
-                              {msg.imageData && (
-                                <button
-                                  type="button"
-                                  onClick={() => setLightboxImage(msg.imageData || null)}
-                                  className="block rounded overflow-hidden border border-black/10 dark:border-white/10"
-                                >
-                                  <img
-                                    src={msg.imageData}
-                                    alt="Attachment"
-                                    className="max-w-full sm:max-w-[240px] max-h-[240px] object-cover"
-                                  />
-                                </button>
-                              )}
-
-                              {msg.audioData && (
-                                <div className="space-y-1 max-w-full">
-                                  <audio
-                                    controls
-                                    preload="metadata"
-                                    src={msg.audioData}
-                                    className="h-9 w-[210px] sm:w-60 max-w-full"
-                                  />
-                                  {msg.audioDuration && (
-                                    <div className="text-[10px] font-mono opacity-75 tabular-nums">
-                                      Voice note · {formatDuration(msg.audioDuration)}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-
-                              {msg.text && <div>{msg.text}</div>}
-                            </div>
-                            <span className="text-[11px] text-[var(--text-muted)] mt-1 px-1 tabular-nums">
-                              {formatMessageTime(msg.timestamp) || "Sending..."}
+                  <div className="min-h-full flex flex-col">
+                    <div className="mt-auto space-y-5">
+                      {groupedMessages.map((group) => (
+                        <div key={group.day}>
+                          <div className="flex items-center justify-center my-3">
+                            <span className="text-[11px] font-medium text-[var(--text-muted)] px-2.5 py-0.5 bg-[var(--bg-subtle)] rounded-full">
+                              {group.day}
                             </span>
                           </div>
-                        );
-                      })}
+
+                          <div className="flex flex-col">
+                            {group.items.map((msg, idx) => {
+                              const isMe = msg.senderUid === currentUid;
+                              const prevMsg = idx > 0 ? group.items[idx - 1] : null;
+                              const nextMsg =
+                                idx < group.items.length - 1 ? group.items[idx + 1] : null;
+                              const FIVE_MIN = 5 * 60 * 1000;
+                              const currMs = toMillis(msg.timestamp);
+                              const prevMs = prevMsg ? toMillis(prevMsg.timestamp) : 0;
+                              const nextMs = nextMsg ? toMillis(nextMsg.timestamp) : 0;
+
+                              const isFirstInBurst =
+                                !prevMsg ||
+                                prevMsg.senderUid !== msg.senderUid ||
+                                (currMs && prevMs && currMs - prevMs > FIVE_MIN);
+                              const isLastInBurst =
+                                !nextMsg ||
+                                nextMsg.senderUid !== msg.senderUid ||
+                                (nextMs && currMs && nextMs - currMs > FIVE_MIN);
+
+                              const roleTag = msg.senderRole
+                                ? ROLE_LABEL_MAP[msg.senderRole]
+                                : undefined;
+                              const senderPhoto = isClassChannel
+                                ? peersByUid[msg.senderUid]?.photoURL ||
+                                  `https://api.dicebear.com/7.x/identicon/svg?seed=${msg.senderUid}`
+                                : activePeer?.photoURL ||
+                                  `https://api.dicebear.com/7.x/identicon/svg?seed=${activePeer?.uid || msg.senderUid}`;
+
+                              const bubbleRadiusClass = isMe
+                                ? `${isFirstInBurst ? "rounded-tr-2xl" : "rounded-tr-md"} ${
+                                    isLastInBurst ? "rounded-br-sm" : "rounded-br-md"
+                                  } rounded-l-2xl`
+                                : `${isFirstInBurst ? "rounded-tl-2xl" : "rounded-tl-md"} ${
+                                    isLastInBurst ? "rounded-bl-sm" : "rounded-bl-md"
+                                  } rounded-r-2xl`;
+
+                              const timeText = formatMessageTime(msg.timestamp) || "Sending...";
+
+                              return (
+                                <div
+                                  key={msg.id}
+                                  className={`flex flex-col ${
+                                    isMe ? "items-end" : "items-start"
+                                  } ${isFirstInBurst ? (idx === 0 ? "mt-0" : "mt-3.5") : "mt-1"}`}
+                                >
+                                  {isClassChannel && !isMe && isFirstInBurst && (
+                                    <div className="flex items-center gap-1.5 mb-1 pl-9 text-[11px]">
+                                      <span className="font-medium text-[var(--text-primary)]">
+                                        {msg.senderName}
+                                      </span>
+                                      {roleTag && (
+                                        <span className="font-mono text-[10px] text-[var(--accent-ink)]">
+                                          · {roleTag}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  <div
+                                    className={`flex items-end gap-2 max-w-[88%] sm:max-w-[76%] ${
+                                      isMe ? "flex-row-reverse" : "flex-row"
+                                    }`}
+                                  >
+                                    {!isMe && (
+                                      <div className="w-7 shrink-0">
+                                        {isLastInBurst && (
+                                          <img
+                                            src={senderPhoto}
+                                            alt={msg.senderName}
+                                            referrerPolicy="no-referrer"
+                                            className="w-7 h-7 rounded-full border border-[var(--border-hairline)] object-cover bg-[var(--bg-subtle)]"
+                                          />
+                                        )}
+                                      </div>
+                                    )}
+
+                                    <div
+                                      title={timeText}
+                                      className={`px-3.5 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap space-y-2 ${bubbleRadiusClass} ${
+                                        isMe
+                                          ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
+                                          : "bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
+                                      }`}
+                                    >
+                                      {msg.imageData && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setLightboxImage(msg.imageData || null)}
+                                          className="block rounded-lg overflow-hidden border border-black/10 dark:border-white/10"
+                                        >
+                                          <img
+                                            src={msg.imageData}
+                                            alt="Attachment"
+                                            onLoad={scrollThreadToBottom}
+                                            className="max-w-full sm:max-w-[240px] max-h-[240px] object-cover"
+                                          />
+                                        </button>
+                                      )}
+
+                                      {msg.audioData && (
+                                        <div className="space-y-1 max-w-full">
+                                          <audio
+                                            controls
+                                            preload="metadata"
+                                            src={msg.audioData}
+                                            className="h-9 w-[210px] sm:w-60 max-w-full"
+                                          />
+                                          {msg.audioDuration && (
+                                            <div className="text-[10px] font-mono opacity-75 tabular-nums">
+                                              Voice note · {formatDuration(msg.audioDuration)}
+                                            </div>
+                                          )}
+                                        </div>
+                                      )}
+
+                                      {msg.text && <div>{msg.text}</div>}
+                                    </div>
+                                  </div>
+
+                                  {isLastInBurst && (
+                                    <span
+                                      className={`text-[10px] text-[var(--text-muted)] mt-1 tabular-nums ${
+                                        isMe ? "pr-1" : "pl-9"
+                                      }`}
+                                    >
+                                      {timeText}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  ))
+                  </div>
                 )}
               </div>
 
