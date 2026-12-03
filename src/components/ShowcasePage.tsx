@@ -77,14 +77,23 @@ export default function ShowcasePage() {
         const anchorFixScript = `
 <script>
   document.addEventListener("click", function (e) {
-    var link = e.target.closest && e.target.closest('a[href^="#"]');
+    var link = e.target.closest && e.target.closest("a[href]");
     if (!link) return;
-    var id = link.getAttribute("href").slice(1);
-    if (!id) return;
-    var target = document.getElementById(id);
-    if (target) {
+    var href = (link.getAttribute("href") || "").trim();
+    if (href.startsWith("#")) {
       e.preventDefault();
-      target.scrollIntoView({ behavior: "smooth", block: "start" });
+      var id = href.slice(1);
+      if (id) {
+        var target = document.getElementById(id);
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }
+      return;
+    }
+    if (!href.startsWith("mailto:") && !href.startsWith("tel:") && !href.startsWith("javascript:")) {
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
     }
   }, true);
 </script>`;
@@ -99,5 +108,5 @@ export default function ShowcasePage() {
   }, [uid]);
   if (loading) return <div style={{ display:"flex", alignItems:"center", justifyContent:"center", height:"100vh", fontFamily:"sans-serif", color:"#888", fontSize:13 }}>LOADING...</div>;
   if (notFound) return <div style={{ display:"flex", alignItems:"center", justifyContent:"center", height:"100vh", fontFamily:"sans-serif", color:"#888", fontSize:13 }}>USER NOT FOUND</div>;
-  return <iframe title="Student Showcase" srcDoc={srcDoc} sandbox="allow-scripts allow-popups" style={{ position:"fixed", inset:0, width:"100%", height:"100%", border:"none" }} />;
+  return <iframe title="Student Showcase" srcDoc={srcDoc} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" style={{ position:"fixed", inset:0, width:"100%", height:"100%", border:"none" }} />;
 }

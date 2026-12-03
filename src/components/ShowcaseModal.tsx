@@ -16,7 +16,7 @@ export default function ShowcaseModal({ uid, studentName, isOwner, onClose }: Sh
   const [css, setCss] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
-  const [tab, setTab] = useState<"preview" | "edit">("preview");
+  const [tab, setTab] = useState<"preview" | "edit">(isOwner ? "edit" : "preview");
   const [uploadError, setUploadError] = useState<string>("");
   const [successMsg, setSuccessMsg] = useState<string>("");
 
@@ -146,6 +146,30 @@ button:hover {
     reader.readAsText(file);
   };
 
+  const anchorFixScript = `
+<script>
+  document.addEventListener("click", function (e) {
+    var link = e.target.closest && e.target.closest("a[href]");
+    if (!link) return;
+    var href = (link.getAttribute("href") || "").trim();
+    if (href.startsWith("#")) {
+      e.preventDefault();
+      var id = href.slice(1);
+      if (id) {
+        var target = document.getElementById(id);
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }
+      return;
+    }
+    if (!href.startsWith("mailto:") && !href.startsWith("tel:") && !href.startsWith("javascript:")) {
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+    }
+  }, true);
+</script>`;
+
   const srcDoc = `
     <!DOCTYPE html>
     <html>
@@ -154,6 +178,7 @@ button:hover {
       </head>
       <body>
         ${html}
+        ${anchorFixScript}
       </body>
     </html>
   `;
@@ -239,7 +264,7 @@ button:hover {
               <iframe
                 title="Student Showcase"
                 srcDoc={srcDoc}
-                sandbox="allow-scripts allow-top-navigation allow-same-origin"
+                sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
                 className="w-full h-full border-0 bg-[#FFFFFF]"
               />
             </div>

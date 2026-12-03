@@ -4,6 +4,7 @@ import { collection, getDocs, doc, setDoc, deleteDoc, query, where, getDoc } fro
 import { db } from "../lib/firebase";
 import { UserProfile, UserRole, Project } from "../types";
 import ChatModal from "./ChatModal";
+import ShowcaseModal from "./ShowcaseModal";
 
 interface ProfilesViewProps {
   currentUserUid: string;
@@ -225,6 +226,10 @@ h1 {
   };
 
   const handleOpenShowcase = async (uid: string, name: string, openAsOwner: boolean, profile?: UserProfile) => {
+    if (openAsOwner) {
+      setActiveSandbox({ uid, name });
+      return;
+    }
     try {
       const showcaseDoc = await getDoc(doc(db, "showcases", uid));
       let currentHtml = getDefaultHtml(
@@ -242,12 +247,7 @@ h1 {
 
       setHtmlCode(currentHtml);
       setCssCode(currentCss);
-
-      if (openAsOwner) {
-        setActiveSandbox({ uid, name });
-      } else {
-        setFullscreenWebsite({ uid, name });
-      }
+      setFullscreenWebsite({ uid, name });
     } catch (err) {
       console.error("Error getting showcase source data:", err);
     }
@@ -357,7 +357,30 @@ const handleVisitWebsite = (profile: UserProfile) => {
   };
 
   const getCombinedSrcDoc = () => {
-    return `<!DOCTYPE html><html><head><style>${cssCode}</style></head><body>${htmlCode}</body></html>`;
+    const anchorFixScript = `
+<script>
+  document.addEventListener("click", function (e) {
+    var link = e.target.closest && e.target.closest("a[href]");
+    if (!link) return;
+    var href = (link.getAttribute("href") || "").trim();
+    if (href.startsWith("#")) {
+      e.preventDefault();
+      var id = href.slice(1);
+      if (id) {
+        var target = document.getElementById(id);
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }
+      return;
+    }
+    if (!href.startsWith("mailto:") && !href.startsWith("tel:") && !href.startsWith("javascript:")) {
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+    }
+  }, true);
+</script>`;
+    return `<!DOCTYPE html><html><head><style>${cssCode}</style></head><body>${htmlCode}${anchorFixScript}</body></html>`;
   };
 
   const displayedProfiles = profiles
@@ -373,7 +396,7 @@ const handleVisitWebsite = (profile: UserProfile) => {
             <p className="text-xs font-mono text-neutral-300">EXPLORING ACTIVE HUB NODE: <span className="text-white font-bold">{fullscreenWebsite.name.toUpperCase()}</span></p>
             <button onClick={() => setFullscreenWebsite(null)} className="bg-neutral-800 hover:bg-neutral-700 text-white p-1.5 rounded flex items-center gap-1 text-xs uppercase font-bold"><X className="w-4 h-4" /> Exit Site</button>
           </div>
-          <iframe title="Immersive Website Portal" srcDoc={getCombinedSrcDoc()} sandbox="allow-scripts allow-top-navigation allow-same-origin" className="w-full flex-1 border-none bg-white" />
+          <iframe title="Immersive Website Portal" srcDoc={getCombinedSrcDoc()} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" className="w-full flex-1 border-none bg-white" />
         </div>
       )}
 
@@ -629,6 +652,14 @@ const handleVisitWebsite = (profile: UserProfile) => {
         </div>
       )}
 
+      {isAuthenticated && activeSandbox && (
+        <ShowcaseModal
+          uid={activeSandbox.uid}
+          studentName={activeSandbox.name}
+          isOwner={true}
+          onClose={() => setActiveSandbox(null)}
+        />
+      )}
       {chatTarget && currentUserProfile && <ChatModal currentUid={currentUserUid} currentName={currentUserProfile.name} targetUid={chatTarget.uid} targetName={chatTarget.name} onClose={() => setChatTarget(null)} />}
     </div>
   );
