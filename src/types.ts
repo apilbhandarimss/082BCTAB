@@ -67,8 +67,13 @@ export interface Message {
   id: string;
   senderUid: string;
   senderName: string;
+  senderRole?: UserRole;
   text: string;
   timestamp: any;
+  type?: "text" | "image" | "audio";
+  imageData?: string;
+  audioData?: string;
+  audioDuration?: number;
 }
 
 export interface Showcase {

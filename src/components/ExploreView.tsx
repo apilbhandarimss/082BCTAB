@@ -1,9 +1,21 @@
 import React, { useEffect, useState } from "react";
-import { Star, Award, TrendingUp, Calendar, Tag, Search, RefreshCw, ExternalLink, Github, Layers } from "lucide-react";
+import {
+  Star,
+  TrendingUp,
+  Calendar,
+  Search,
+  RefreshCw,
+  ExternalLink,
+  Github,
+  ArrowUpRight,
+  Layers,
+} from "lucide-react";
 import { collection, getDocs, doc, updateDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
-import { Project } from "../types";
+import { Project, UserProfile } from "../types";
 import { calculateProjectScore } from "../utils/helpers";
+import { extractMarkdownImages, stripMarkdownSyntax } from "./MarkdownContent";
+import ProjectDetailModal from "./ProjectDetailModal";
 
 interface ExploreViewProps {
   currentUserUid: string;
@@ -13,22 +25,41 @@ interface ExploreViewProps {
 
 type SortType = "weighted" | "stars" | "recent";
 
-export default function ExploreView({ currentUserUid, isAuthenticated = true, onOpenAuth }: ExploreViewProps) {
+export default function ExploreView({
+  currentUserUid,
+  isAuthenticated = true,
+  onOpenAuth,
+}: ExploreViewProps) {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [profilesMap, setProfilesMap] = useState<Record<string, UserProfile>>({});
   const [loading, setLoading] = useState(true);
   const [sortMethod, setSortMethod] = useState<SortType>("weighted");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [featuredTilt, setFeaturedTilt] = useState<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
 
   const loadProjects = async () => {
     try {
       setLoading(true);
-      const snapshot = await getDocs(collection(db, "projects"));
+      const [projSnap, usersSnap] = await Promise.all([
+        getDocs(collection(db, "projects")),
+        getDocs(collection(db, "users")).catch(() => null),
+      ]);
+
       const list: Project[] = [];
-      snapshot.forEach((docSnap) => {
+      projSnap.forEach((docSnap) => {
         list.push({ id: docSnap.id, ...docSnap.data() } as Project);
       });
       setProjects(list);
+
+      if (usersSnap) {
+        const map: Record<string, UserProfile> = {};
+        usersSnap.forEach((uDoc) => {
+          map[uDoc.id] = { uid: uDoc.id, ...uDoc.data() } as UserProfile;
+        });
+        setProfilesMap(map);
+      }
     } catch (err: any) {
       if (err?.code !== "permission-denied") {
         console.error("Error loading explore projects:", err);
@@ -57,7 +88,9 @@ export default function ExploreView({ currentUserUid, isAuthenticated = true, on
 
       setProjects((prev) =>
         prev.map((p) =>
-          p.id === project.id ? { ...p, starredBy: nextStarredBy, stars: nextStars } : p
+          p.id === project.id
+            ? { ...p, starredBy: nextStarredBy, stars: nextStars }
+            : p
         )
       );
 
@@ -78,10 +111,12 @@ export default function ExploreView({ currentUserUid, isAuthenticated = true, on
 
   const filteredProjects = projects
     .filter((p) => {
+      const q = searchQuery.toLowerCase();
       const matchesSearch =
-        (p.title || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (p.description || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (p.ownerName || "").toLowerCase().includes(searchQuery.toLowerCase());
+        (p.title || "").toLowerCase().includes(q) ||
+        (p.description || "").toLowerCase().includes(q) ||
+        (p.ownerName || "").toLowerCase().includes(q) ||
+        (p.tags || []).some((t) => t.toLowerCase().includes(q));
       const matchesTag = !selectedTag || (p.tags || []).includes(selectedTag);
       return matchesSearch && matchesTag;
     })
@@ -97,98 +132,118 @@ export default function ExploreView({ currentUserUid, isAuthenticated = true, on
       return scoreB - scoreA;
     });
 
+  const activeProject = selectedProjectId
+    ? projects.find((p) => p.id === selectedProjectId) || null
+    : null;
+
+  const featuredProject = filteredProjects[0] || null;
+  const remainingProjects = filteredProjects.slice(1);
+
   return (
-    <div className="max-w-6xl mx-auto py-12 px-6 font-serif text-[#111111] animate-fade-in">
-      
-      {/* Title */}
-      <div className="border-b border-[#111111] pb-4 mb-8 flex flex-wrap gap-4 items-end justify-between">
+    <div className="max-w-6xl mx-auto py-8 sm:py-12 px-4 sm:px-6 text-[var(--text-primary)] animate-view-enter">
+      {/* Header */}
+      <div className="border-b border-[var(--border-hairline)] pb-6 mb-6 sm:mb-8 flex flex-wrap gap-4 items-end justify-between">
         <div>
-          <span className="block font-sans text-[10px] font-bold uppercase tracking-[0.2em] text-[#8A8A8A] mb-2">
-            ACADEMIC REGISTRY
+          <span className="block text-xs font-medium uppercase tracking-[0.14em] text-[var(--text-muted)] mb-2">
+            Project showcase
           </span>
-          <h2 className="text-3xl font-serif font-bold text-[#111111]">
-            Explore Student Submissions
+          <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[var(--text-primary)] tracking-tight">
+            Student builds and research
           </h2>
-          <p className="text-sm italic text-[#8A8A8A] mt-1">
-            Browse peer achievements. Star projects to weight their exposure dynamically.
+          <p className="text-sm text-[var(--text-secondary)] mt-1.5 max-w-2xl">
+            Browse coursework, side projects, and experiments submitted by the batch. Click any entry to read the full write-up.
           </p>
         </div>
-        
+
         <button
+          type="button"
           onClick={loadProjects}
-          className="p-2 border border-[#E5E5E5] hover:border-[#111111] bg-white transition-colors flex items-center justify-center"
-          title="Refresh Feed"
+          className="inline-flex items-center gap-2 px-3 py-2 border border-[var(--border-hairline)] hover:border-[var(--text-primary)] bg-[var(--bg-surface)] rounded-md text-xs font-medium text-[var(--text-primary)] transition-colors"
+          title="Refresh submissions"
         >
-          <RefreshCw className="w-4 h-4 text-[#111111]" />
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Refresh</span>
         </button>
       </div>
 
-      {/* Controls: Search, Sort & Tag Filters */}
-      <div className="space-y-4 mb-10 bg-[#F9F9F9] p-6 border border-[#E5E5E5]">
-        <div className="flex flex-col lg:flex-row gap-4">
+      {/* Controls */}
+      <div className="mb-10 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-md p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row gap-3">
           <div className="flex-1 relative">
-            <Search className="absolute left-3 top-2.5 w-4 h-4 text-[#8A8A8A]" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by title, student name, or skills..."
-              className="w-full pl-9 pr-3 py-2.5 border border-[#E5E5E5] bg-white text-xs font-sans uppercase tracking-wider outline-none focus:border-[#111111] transition-all"
+              placeholder="Search by project title, author, or topic..."
+              className="w-full pl-9 pr-3 py-2 bg-[var(--bg-canvas)] border border-[var(--border-hairline)] rounded-md text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--text-primary)] focus:bg-[var(--bg-surface)] transition-colors"
             />
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-3 sm:inline-flex w-full sm:w-auto rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1 self-start">
             <button
+              type="button"
               onClick={() => setSortMethod("weighted")}
-              className={`px-3.5 py-2 border text-[10px] font-sans font-extrabold uppercase tracking-widest transition-all flex items-center gap-1.5 ${
-                sortMethod === "weighted" ? "bg-[#111111] text-[#F4C430] border-[#111111]" : "bg-white text-[#111111] border-[#E5E5E5] hover:border-[#111111]"
+              className={`min-h-[38px] px-2 sm:px-3 py-1.5 rounded text-xs font-medium transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                sortMethod === "weighted"
+                  ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
-              <TrendingUp className="w-3.5 h-3.5" />
-              Weighted Rank
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+              <span>Trending</span>
             </button>
-
             <button
+              type="button"
               onClick={() => setSortMethod("stars")}
-              className={`px-3.5 py-2 border text-[10px] font-sans font-extrabold uppercase tracking-widest transition-all flex items-center gap-1.5 ${
-                sortMethod === "stars" ? "bg-[#111111] text-[#F4C430] border-[#111111]" : "bg-white text-[#111111] border-[#E5E5E5] hover:border-[#111111]"
+              className={`min-h-[38px] px-2 sm:px-3 py-1.5 rounded text-xs font-medium transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                sortMethod === "stars"
+                  ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
-              <Star className="w-3.5 h-3.5" />
-              Most Starred
+              <Star className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Starred</span>
+              <span className="hidden sm:inline">Most starred</span>
             </button>
-
             <button
+              type="button"
               onClick={() => setSortMethod("recent")}
-              className={`px-3.5 py-2 border text-[10px] font-sans font-extrabold uppercase tracking-widest transition-all flex items-center gap-1.5 ${
-                sortMethod === "recent" ? "bg-[#111111] text-[#F4C430] border-[#111111]" : "bg-white text-[#111111] border-[#E5E5E5] hover:border-[#111111]"
+              className={`min-h-[38px] px-2 sm:px-3 py-1.5 rounded text-xs font-medium transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                sortMethod === "recent"
+                  ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
-              <Calendar className="w-3.5 h-3.5" />
-              Recent
+              <Calendar className="w-3.5 h-3.5 shrink-0" />
+              <span>Recent</span>
             </button>
           </div>
         </div>
 
         {allTags.length > 0 && (
-          <div className="border-t border-[#E5E5E5] pt-4 flex flex-wrap items-center gap-2">
-            <span className="text-[9px] font-sans font-bold uppercase tracking-widest mr-1 text-[#8A8A8A]">
-              Filter Tag:
-            </span>
+          <div className="border-t border-[var(--border-hairline)] pt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <span className="text-[var(--text-muted)] font-medium">Filter:</span>
             <button
+              type="button"
               onClick={() => setSelectedTag(null)}
-              className={`px-2.5 py-1 border text-[9px] font-sans font-bold uppercase tracking-widest transition-all ${
-                !selectedTag ? "bg-[#F4C430] border-[#111111] text-[#111111]" : "bg-white border-[#E5E5E5] text-[#8A8A8A] hover:border-[#8A8A8A]"
+              className={`transition-colors ${
+                !selectedTag
+                  ? "font-semibold text-[var(--text-primary)] underline decoration-[var(--accent)] underline-offset-4"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               }`}
             >
-              all
+              All topics
             </button>
             {allTags.map((tag) => (
               <button
                 key={tag}
-                onClick={() => setSelectedTag(tag)}
-                className={`px-2.5 py-1 border text-[9px] font-sans font-bold uppercase tracking-widest transition-all ${
-                  selectedTag === tag ? "bg-[#F4C430] border-[#111111] text-[#111111]" : "bg-white border-[#E5E5E5] text-[#8A8A8A] hover:border-[#8A8A8A]"
+                type="button"
+                onClick={() => setSelectedTag(tag === selectedTag ? null : tag)}
+                className={`font-mono transition-colors ${
+                  selectedTag === tag
+                    ? "font-semibold text-[var(--text-primary)] underline decoration-[var(--accent)] underline-offset-4"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 #{tag}
@@ -198,132 +253,338 @@ export default function ExploreView({ currentUserUid, isAuthenticated = true, on
         )}
       </div>
 
-      {/* Feed Area */}
+      {/* Feed */}
       {loading ? (
-        <div className="text-center font-sans text-xs uppercase tracking-widest py-12 text-[#8A8A8A]">
-          Loading submissions feed...
+        <div className="py-16 text-center text-sm text-[var(--text-muted)]">
+          Loading project submissions...
         </div>
       ) : filteredProjects.length === 0 ? (
-        <div className="text-center font-serif py-12 text-[#8A8A8A] italic border border-dashed border-[#E5E5E5] bg-[#F9F9F9]">
-          No projects match your search filters.
+        <div className="py-16 text-center text-sm text-[var(--text-muted)] border border-dashed border-[var(--border-hairline)] rounded-md bg-[var(--bg-surface)]">
+          No projects match your current filter.
         </div>
       ) : (
         <div className="space-y-6">
-          {filteredProjects.map((project, idx) => {
-            const isStarredByMe = (project.starredBy || []).includes(currentUserUid);
-            const score = calculateProjectScore(project.stars || 0, project.createdAt).toFixed(2);
-            
-            // Check display mode variation
-            const isDeepDiveMode = project.displayMode === "deep-dive";
+          {/* Lead Featured Submission with subtle 3D tilt */}
+          {featuredProject && (() => {
+            const images = extractMarkdownImages(featuredProject.description || "");
+            const leadImage = images[0]?.url || null;
+            const summaryText = stripMarkdownSyntax(featuredProject.description || "");
+            const sourceUrl = featuredProject.githubUrl || featuredProject.githubLink;
+            const ownerProfile = profilesMap[featuredProject.ownerUid];
+            const collaborators = (featuredProject.collaborators || [])
+              .map((uid) => profilesMap[uid])
+              .filter(Boolean);
+            const isStarred = (featuredProject.starredBy || []).includes(currentUserUid);
 
             return (
-              <div
-                key={project.id}
-                className={`border bg-white p-6 transition-all flex flex-col md:flex-row gap-6 justify-between items-start ${
-                  isDeepDiveMode ? "border-l-4 border-l-amber-500 border-[#E5E5E5] bg-gradient-to-br from-white to-neutral-50/40" : "border-[#E5E5E5] hover:border-[#111111]"
-                }`}
-              >
-                {/* Ranking Index and Star Interaction Panel */}
-                <div className="flex md:flex-col items-center gap-3 self-stretch justify-between md:justify-center border-b md:border-b-0 md:border-r border-[#E5E5E5] pb-3 md:pb-0 md:pr-6 min-w-[70px]">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-4xl font-sans font-black text-[#F4C430]">
-                      {String(idx + 1).padStart(2, "0")}
-                    </span>
-                    {sortMethod === "weighted" && (
-                      <span className="text-[9px] font-mono text-[#8A8A8A]" title="Hacker News ranking score">
-                        ({score})
-                      </span>
+              <div style={{ perspective: "1200px" }}>
+                <article
+                  onClick={() => setSelectedProjectId(featuredProject.id)}
+                  onPointerMove={(e) => {
+                    if (e.pointerType !== "mouse") return;
+                    const r = e.currentTarget.getBoundingClientRect();
+                    const x = (e.clientX - r.left) / r.width - 0.5;
+                    const y = (e.clientY - r.top) / r.height - 0.5;
+                    setFeaturedTilt({
+                      rx: Number((-y * 2.5).toFixed(2)),
+                      ry: Number((x * 2.5).toFixed(2)),
+                    });
+                  }}
+                  onPointerLeave={() => setFeaturedTilt({ rx: 0, ry: 0 })}
+                  style={{
+                    transform: `rotateX(${featuredTilt.rx}deg) rotateY(${featuredTilt.ry}deg)`,
+                  }}
+                  className="group cursor-pointer bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--text-primary)] rounded-md overflow-hidden transition-all duration-200 hover:shadow-[var(--card-shadow)]"
+                >
+                  <div className={`grid grid-cols-1 ${leadImage ? "lg:grid-cols-12" : ""}`}>
+                    {leadImage && (
+                      <div className="lg:col-span-5 aspect-[16/10] lg:aspect-auto bg-[var(--bg-subtle)] border-b lg:border-b-0 lg:border-r border-[var(--border-hairline)] overflow-hidden">
+                        <img
+                          src={leadImage}
+                          alt={featuredProject.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                        />
+                      </div>
                     )}
-                  </div>
 
-                  <button
-                    onClick={() => handleToggleStar(project)}
-                    className={`flex flex-col items-center gap-1 border p-2 w-14 transition-all ${
-                      isStarredByMe ? "bg-[#F4C430] border-[#111111] text-[#111111]" : "bg-white border-[#E5E5E5] hover:border-[#111111] text-[#8A8A8A]"
-                    }`}
-                  >
-                    <Star className={`w-4 h-4 ${isStarredByMe ? "fill-current" : ""}`} />
-                    <span className="text-[10px] font-sans font-extrabold uppercase">
-                      {project.stars || 0}
-                    </span>
-                  </button>
-                </div>
-
-                {/* Content Block */}
-                <div className="flex-1 space-y-3 w-full">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-xl font-serif font-bold text-[#111111] hover:underline cursor-pointer leading-tight">
-                        {project.title}
-                      </h3>
-                      {isDeepDiveMode && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-neutral-900 text-white text-[8px] font-sans font-bold uppercase tracking-wider rounded-[1px]">
-                          <Layers className="w-2.5 h-2.5 text-amber-400" /> Deep Dive View
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-[10px] text-[#8A8A8A] font-sans font-bold uppercase tracking-wider flex items-center gap-1">
-                      <Calendar className="w-3 h-3 text-[#111111]" />
-                      {project.date}
-                    </span>
-                  </div>
-
-                  <p className="text-sm font-serif leading-relaxed text-[#111111]/85">
-                    {project.description}
-                  </p>
-
-                  {/* Deep Dive Mode Structural Options Expansion Layout */}
-                  {isDeepDiveMode && project.keyFeatures && project.keyFeatures.length > 0 && (
-                    <div className="bg-neutral-50 border border-[#E5E5E5] p-3.5 my-2 rounded-[2px]">
-                      <span className="block font-sans text-[8px] font-bold text-[#8A8A8A] tracking-wider uppercase mb-1.5">Highlighted Matrix Aspects</span>
-                      <ul className="list-inside list-square space-y-1 text-xs text-neutral-800 font-serif">
-                        {project.keyFeatures.map((feat: string, i: number) => (
-                          <li key={i} className="marker:text-amber-500"><span className="pl-1">{feat}</span></li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#E5E5E5] pt-3">
-                    <div className="text-[11px] font-sans font-bold uppercase tracking-wider text-[#111111]">
-                      <span className="text-[#8A8A8A]">by</span> <span className="underline">{project.ownerName}</span>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      {/* Rich Action Outbound Links Grid */}
-                      {project.githubUrl && (
-                        <a href={project.githubUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[10px] font-sans font-bold text-neutral-600 hover:text-black uppercase tracking-wider">
-                          <Github className="w-3.5 h-3.5" /> Source
-                        </a>
-                      )}
-                      {project.liveUrl && (
-                        <a href={project.liveUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[10px] font-sans font-bold text-amber-600 hover:text-amber-700 uppercase tracking-wider">
-                          <ExternalLink className="w-3.5 h-3.5" /> Demo
-                        </a>
-                      )}
-
-                      {project.tags && project.tags.length > 0 && (
-                        <div className="flex flex-wrap gap-1 border-l border-neutral-200 pl-3">
-                          {project.tags.map((tag) => (
-                            <span
-                              key={tag}
-                              className="inline-flex items-center px-2 py-0.5 border border-[#E5E5E5] bg-[#F9F9F9] text-[9px] font-sans font-bold uppercase tracking-widest text-[#111111]"
-                            >
-                              #{tag}
+                    <div
+                      className={`${
+                        leadImage ? "lg:col-span-7" : ""
+                      } p-6 sm:p-8 flex flex-col justify-between gap-6`}
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                          <div className="flex items-center gap-2.5 text-xs text-[var(--text-muted)]">
+                            <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
+                              01
                             </span>
-                          ))}
+                            <span>·</span>
+                            <span className="font-medium text-[var(--text-primary)]">
+                              {sortMethod === "stars"
+                                ? "Top starred"
+                                : sortMethod === "recent"
+                                ? "Latest submission"
+                                : "Featured rank"}
+                            </span>
+                            {featuredProject.displayMode === "deep-dive" && (
+                              <>
+                                <span>·</span>
+                                <span className="inline-flex items-center gap-1 text-[var(--text-primary)] font-medium">
+                                  <Layers className="w-3 h-3 text-[var(--accent)]" />
+                                  Deep dive
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            <span className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
+                              {featuredProject.date}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleStar(featuredProject);
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium tabular-nums transition-colors ${
+                                isStarred
+                                  ? "bg-[var(--bg-accent-soft)] border-[var(--accent)] text-[var(--text-primary)]"
+                                  : "bg-[var(--bg-canvas)] border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-primary)]"
+                              }`}
+                            >
+                              <Star
+                                className={`w-3.5 h-3.5 ${
+                                  isStarred
+                                    ? "fill-[var(--accent)] text-[var(--accent)]"
+                                    : "text-[var(--text-muted)]"
+                                }`}
+                              />
+                              <span>{featuredProject.stars || 0}</span>
+                            </button>
+                          </div>
                         </div>
-                      )}
+
+                        <h3 className="font-serif text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] tracking-tight group-hover:underline decoration-[var(--accent)] underline-offset-4">
+                          {featuredProject.title}
+                        </h3>
+
+                        <p className="mt-3 text-sm sm:text-[15px] text-[var(--text-secondary)] leading-relaxed line-clamp-3">
+                          {summaryText}
+                        </p>
+                      </div>
+
+                      <div className="pt-4 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex items-center gap-2.5">
+                          <img
+                            src={
+                              ownerProfile?.photoURL ||
+                              `https://api.dicebear.com/7.x/identicon/svg?seed=${featuredProject.ownerUid || featuredProject.ownerName}`
+                            }
+                            alt={featuredProject.ownerName}
+                            referrerPolicy="no-referrer"
+                            className="w-7 h-7 rounded-md border border-[var(--border-hairline)] object-cover bg-[var(--bg-subtle)]"
+                          />
+                          <span className="text-xs font-medium text-[var(--text-primary)]">
+                            {featuredProject.ownerName}
+                          </span>
+                          {collaborators.length > 0 && (
+                            <span className="text-xs text-[var(--text-muted)]">
+                              +{collaborators.length} collaborator
+                              {collaborators.length > 1 ? "s" : ""}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-4 text-xs">
+                          {sourceUrl && (
+                            <a
+                              href={sourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                            >
+                              <Github className="w-3.5 h-3.5" />
+                              <span>Source</span>
+                            </a>
+                          )}
+                          {featuredProject.liveUrl && (
+                            <a
+                              href={featuredProject.liveUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5 text-[var(--accent)]" />
+                              <span>Demo</span>
+                            </a>
+                          )}
+                          <span className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)]">
+                            <span>Read details</span>
+                            <ArrowUpRight className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
-
+                </article>
               </div>
             );
-          })}
+          })()}
+
+          {/* Remaining Projects 2-Column Editorial Grid */}
+          {remainingProjects.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {remainingProjects.map((project, idx) => {
+                const rank = idx + 2;
+                const images = extractMarkdownImages(project.description || "");
+                const previewImage = images[0]?.url || null;
+                const summaryText = stripMarkdownSyntax(project.description || "");
+                const sourceUrl = project.githubUrl || project.githubLink;
+                const ownerProfile = profilesMap[project.ownerUid];
+                const isStarred = (project.starredBy || []).includes(currentUserUid);
+
+                return (
+                  <article
+                    key={project.id}
+                    onClick={() => setSelectedProjectId(project.id)}
+                    className="group cursor-pointer bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--text-primary)] rounded-md overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm"
+                  >
+                    <div>
+                      {previewImage && (
+                        <div className="aspect-[16/9] bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] overflow-hidden">
+                          <img
+                            src={previewImage}
+                            alt={project.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                          />
+                        </div>
+                      )}
+
+                      <div className="p-5 sm:p-6">
+                        <div className="flex items-center justify-between gap-2 mb-3">
+                          <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                            <span className="font-mono font-medium text-[var(--text-primary)] tabular-nums">
+                              {String(rank).padStart(2, "0")}
+                            </span>
+                            <span>·</span>
+                            <span className="font-mono tabular-nums">{project.date}</span>
+                            {project.displayMode === "deep-dive" && (
+                              <>
+                                <span>·</span>
+                                <span className="inline-flex items-center gap-1 text-[var(--text-primary)] font-medium">
+                                  <Layers className="w-3 h-3 text-[var(--accent)]" />
+                                  Deep dive
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleStar(project);
+                            }}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-xs font-medium tabular-nums transition-colors ${
+                              isStarred
+                                ? "bg-[var(--bg-accent-soft)] border-[var(--accent)] text-[var(--text-primary)]"
+                                : "bg-[var(--bg-canvas)] border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-primary)]"
+                            }`}
+                          >
+                            <Star
+                              className={`w-3.5 h-3.5 ${
+                                isStarred
+                                  ? "fill-[var(--accent)] text-[var(--accent)]"
+                                  : "text-[var(--text-muted)]"
+                              }`}
+                            />
+                            <span>{project.stars || 0}</span>
+                          </button>
+                        </div>
+
+                        <h3 className="font-serif text-xl font-semibold text-[var(--text-primary)] leading-snug group-hover:underline decoration-[var(--accent)] underline-offset-4">
+                          {project.title}
+                        </h3>
+
+                        <p className="mt-2.5 text-sm text-[var(--text-secondary)] leading-relaxed line-clamp-3">
+                          {summaryText}
+                        </p>
+
+                        {project.tags && project.tags.length > 0 && (
+                          <div className="mt-4 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-mono text-[var(--text-muted)]">
+                            {project.tags.slice(0, 4).map((tag) => (
+                              <span key={tag}>#{tag}</span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="px-6 py-3.5 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <img
+                          src={
+                            ownerProfile?.photoURL ||
+                            `https://api.dicebear.com/7.x/identicon/svg?seed=${project.ownerUid || project.ownerName}`
+                          }
+                          alt={project.ownerName}
+                          referrerPolicy="no-referrer"
+                          className="w-6 h-6 rounded-sm border border-[var(--border-hairline)] object-cover bg-[var(--bg-subtle)] shrink-0"
+                        />
+                        <span className="text-xs font-medium text-[var(--text-primary)] truncate">
+                          {project.ownerName}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3 text-xs shrink-0">
+                        {sourceUrl && (
+                          <a
+                            href={sourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          >
+                            <Github className="w-3.5 h-3.5" />
+                            <span>Source</span>
+                          </a>
+                        )}
+                        {project.liveUrl && (
+                          <a
+                            href={project.liveUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            <span>Demo</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
+      {activeProject && (
+        <ProjectDetailModal
+          project={activeProject}
+          profilesMap={profilesMap}
+          currentUserUid={currentUserUid}
+          onToggleStar={handleToggleStar}
+          onClose={() => setSelectedProjectId(null)}
+        />
+      )}
     </div>
   );
 }

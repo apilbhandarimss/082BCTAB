@@ -1,10 +1,42 @@
 import React, { useState, useEffect } from "react";
-import { User, Tag, Github, Linkedin, Globe, MessageSquare, Plus, Trash2, Code, UserX, Settings, Layout, Eye, Save, X, Heading, Type, Columns, List, Minus, Link, Image, FileText, Users, Search, ArrowDownAZ } from "lucide-react";
-import { collection, getDocs, doc, setDoc, deleteDoc, query, where, getDoc } from "firebase/firestore";
+import {
+  Github,
+  Linkedin,
+  Globe,
+  MessageSquare,
+  Plus,
+  Trash2,
+  Code,
+  UserX,
+  X,
+  Heading,
+  Type,
+  Columns,
+  List,
+  Minus,
+  Link,
+  Image,
+  FileText,
+  Users,
+  Search,
+  ArrowDownAZ,
+  Check,
+} from "lucide-react";
+import {
+  collection,
+  getDocs,
+  doc,
+  setDoc,
+  deleteDoc,
+  query,
+  where,
+  getDoc,
+} from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { UserProfile, UserRole, Project } from "../types";
 import ChatModal from "./ChatModal";
 import ShowcaseModal from "./ShowcaseModal";
+import MarkdownContent from "./MarkdownContent";
 
 interface ProfilesViewProps {
   currentUserUid: string;
@@ -12,16 +44,32 @@ interface ProfilesViewProps {
   currentUserRole: UserRole;
   onRefreshProfile: () => void;
   isAuthenticated?: boolean;
+  onUnreadChange?: (count: number) => void;
 }
+
 function slugify(name: string) {
-  return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
 }
+
+const ROLE_LABELS: Record<UserRole, string> = {
+  admin: "Admin",
+  moderator: "Moderator",
+  cr: "Class Representative",
+  locus_cr: "LOCUS Representative",
+  student: "Student",
+};
+
 export default function ProfilesView({
   currentUserUid,
   currentUserProfile,
   currentUserRole,
   onRefreshProfile,
   isAuthenticated = true,
+  onUnreadChange,
 }: ProfilesViewProps) {
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
   const [roles, setRoles] = useState<Record<string, UserRole>>({});
@@ -29,9 +77,10 @@ export default function ProfilesView({
   const [loading, setLoading] = useState(true);
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [removingUid, setRemovingUid] = useState<string | null>(null);
+  const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
+  const [confirmDeleteProjId, setConfirmDeleteProjId] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<"clan" | "my-profile">("clan");
-
   const [searchQuery, setSearchQuery] = useState("");
   const [sortAlpha, setSortAlpha] = useState(false);
 
@@ -43,6 +92,7 @@ export default function ProfilesView({
   const [editLinkedin, setEditLinkedin] = useState("");
   const [editWebsite, setEditWebsite] = useState("");
   const [editPhotoURL, setEditPhotoURL] = useState("");
+  const [profileSavedMsg, setProfileSavedMsg] = useState("");
 
   const [addingProj, setAddingProj] = useState(false);
   const [newProjTitle, setNewProjTitle] = useState("");
@@ -51,16 +101,24 @@ export default function ProfilesView({
   const [newProjDate, setNewProjDate] = useState("");
   const [newProjGithub, setNewProjGithub] = useState("");
   const [selectedCollaborators, setSelectedCollaborators] = useState<string[]>([]);
-
   const [projectEditorTab, setProjectEditorTab] = useState<"edit" | "preview">("edit");
 
   const [activeSandbox, setActiveSandbox] = useState<{ uid: string; name: string } | null>(null);
   const [fullscreenWebsite, setFullscreenWebsite] = useState<{ uid: string; name: string } | null>(null);
   const [htmlCode, setHtmlCode] = useState<string>("");
   const [cssCode, setCssCode] = useState<string>("");
-  const [isSavingSandbox, setIsSavingSandbox] = useState(false);
 
   const [chatTarget, setChatTarget] = useState<{ uid: string; name: string } | null>(null);
+
+  // Lock background scroll when modal is open in ProfilesView
+  useEffect(() => {
+    if (!addingProj && !fullscreenWebsite) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [addingProj, fullscreenWebsite]);
 
   const getDefaultHtml = (name: string, roll: string, batch: string) => `
 <div class="hero">
@@ -154,8 +212,10 @@ h1 {
           rolesMap[docSnap.id] = docSnap.data().role as UserRole;
         });
         setRoles(rolesMap);
-      } catch (roleErr) {
-        console.warn("Could not load roles:", roleErr);
+      } catch (roleErr: any) {
+        if (roleErr?.code !== "permission-denied") {
+          console.warn("Could not load roles:", roleErr);
+        }
       }
 
       if (isAuthenticated && currentUserUid) {
@@ -201,7 +261,9 @@ h1 {
     );
   };
 
-  const injectSyntax = (type: "heading" | "bold" | "list" | "table" | "rule" | "link" | "image") => {
+  const injectSyntax = (
+    type: "heading" | "bold" | "list" | "table" | "rule" | "link" | "image"
+  ) => {
     const textarea = document.getElementById("projectRichEditor") as HTMLTextAreaElement;
     if (!textarea) return;
     const start = textarea.selectionStart;
@@ -209,13 +271,27 @@ h1 {
     const selection = newProjDesc.substring(start, end);
     let result = "";
     switch (type) {
-      case "heading": result = `## ${selection || "Heading Title"}\n`; break;
-      case "bold": result = `**${selection || "Strong Text"}**`; break;
-      case "list": result = `\n* ${selection || "Feature Point"}\n* Item 2\n`; break;
-      case "table": result = `\n| Phase | System Target |\n| :--- | :--- |\n| 01 | ${selection || "Core Configuration"} |\n`; break;
-      case "rule": result = `\n---\n`; break;
-      case "link": result = `[${selection || "Resource Text"}](https://github.com/)`; break;
-      case "image": result = `![${selection || "Image Label"}](https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe)`; break;
+      case "heading":
+        result = `## ${selection || "Section Heading"}\n`;
+        break;
+      case "bold":
+        result = `**${selection || "Highlighted text"}**`;
+        break;
+      case "list":
+        result = `\n* ${selection || "Key point"}\n* Second item\n`;
+        break;
+      case "table":
+        result = `\n| Component | Details |\n| :--- | :--- |\n| Core | ${selection || "Description"} |\n`;
+        break;
+      case "rule":
+        result = `\n---\n`;
+        break;
+      case "link":
+        result = `[${selection || "Link text"}](https://github.com/)`;
+        break;
+      case "image":
+        result = `![${selection || "Screenshot caption"}](https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe)`;
+        break;
     }
     const output = newProjDesc.substring(0, start) + result + newProjDesc.substring(end);
     setNewProjDesc(output);
@@ -225,7 +301,12 @@ h1 {
     }, 50);
   };
 
-  const handleOpenShowcase = async (uid: string, name: string, openAsOwner: boolean, profile?: UserProfile) => {
+  const handleOpenShowcase = async (
+    uid: string,
+    name: string,
+    openAsOwner: boolean,
+    profile?: UserProfile
+  ) => {
     if (openAsOwner) {
       setActiveSandbox({ uid, name });
       return;
@@ -253,32 +334,19 @@ h1 {
     }
   };
 
-const handleVisitWebsite = (profile: UserProfile) => {
-  window.open(`/${slugify(profile.name)}`, "_blank");
-};
-
-  const handleSaveShowcase = async () => {
-    if (!activeSandbox) return;
-    try {
-      setIsSavingSandbox(true);
-      await setDoc(doc(db, "showcases", activeSandbox.uid), {
-        html: htmlCode,
-        css: cssCode,
-        updatedAt: new Date(),
-      }, { merge: true });
-      alert("Showcase layout successfully deployed!");
-    } catch (err) {
-      console.error("Error saving sandbox parameters:", err);
-    } finally {
-      setIsSavingSandbox(false);
-    }
+  const handleVisitWebsite = (profile: UserProfile) => {
+    window.open(`/${slugify(profile.name)}`, "_blank");
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      setProfileSavedMsg("");
       const userRef = doc(db, "users", currentUserUid);
-      const skillsArray = editSkills.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+      const skillsArray = editSkills
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
       const updatedProfile = {
         uid: currentUserUid,
         name: editName.trim(),
@@ -286,7 +354,9 @@ const handleVisitWebsite = (profile: UserProfile) => {
         skills: skillsArray,
         rollNumber: editRoll.trim(),
         batchYear: editBatch.trim(),
-        photoURL: editPhotoURL.trim() || `https://api.dicebear.com/7.x/identicon/svg?seed=${currentUserUid}`,
+        photoURL:
+          editPhotoURL.trim() ||
+          `https://api.dicebear.com/7.x/identicon/svg?seed=${currentUserUid}`,
         socials: {
           github: editGithub.trim(),
           linkedin: editLinkedin.trim(),
@@ -295,7 +365,8 @@ const handleVisitWebsite = (profile: UserProfile) => {
       };
       await setDoc(userRef, updatedProfile, { merge: true });
       onRefreshProfile();
-      loadProfiles();
+      await loadProfiles();
+      setProfileSavedMsg("Profile updated.");
       setViewMode("clan");
     } catch (err) {
       console.error("Error saving profile details:", err);
@@ -307,10 +378,13 @@ const handleVisitWebsite = (profile: UserProfile) => {
     if (!newProjTitle.trim() || !newProjDesc.trim()) return;
     try {
       const projId = `proj_${Date.now()}`;
-      const tagsArray = newProjTags.split(",").map((t) => t.trim().toLowerCase()).filter((t) => t.length > 0);
+      const tagsArray = newProjTags
+        .split(",")
+        .map((t) => t.trim().toLowerCase())
+        .filter((t) => t.length > 0);
       await setDoc(doc(db, "projects", projId), {
         ownerUid: currentUserUid,
-        ownerName: currentUserProfile?.name || "Clan Member",
+        ownerName: currentUserProfile?.name || "Student",
         ownerEmail: currentUserProfile?.email || "",
         title: newProjTitle.trim(),
         description: newProjDesc.trim(),
@@ -322,7 +396,12 @@ const handleVisitWebsite = (profile: UserProfile) => {
         starredBy: [],
         createdAt: new Date(),
       });
-      setNewProjTitle(""); setNewProjDesc(""); setNewProjTags(""); setNewProjDate(""); setNewProjGithub(""); setSelectedCollaborators([]);
+      setNewProjTitle("");
+      setNewProjDesc("");
+      setNewProjTags("");
+      setNewProjDate("");
+      setNewProjGithub("");
+      setSelectedCollaborators([]);
       setAddingProj(false);
       loadProfiles();
     } catch (err) {
@@ -331,23 +410,25 @@ const handleVisitWebsite = (profile: UserProfile) => {
   };
 
   const handleDeleteProject = async (projId: string) => {
-    if (confirm("Are you sure you want to drop this project?")) {
-      try {
-        await deleteDoc(doc(db, "projects", projId));
-        loadProfiles();
-      } catch (err) {
-        console.error("Error deleting project reference:", err);
-      }
+    try {
+      await deleteDoc(doc(db, "projects", projId));
+      setConfirmDeleteProjId(null);
+      loadProfiles();
+    } catch (err) {
+      console.error("Error deleting project reference:", err);
     }
   };
 
   const handleRemoveProfile = async (uid: string, email: string) => {
-    if (!confirm(`Eject ${email} from the Portal?`)) return;
     setRemovingUid(uid);
     try {
-      await setDoc(doc(db, "bannedEmails", email.toLowerCase()), { bannedBy: currentUserUid, bannedAt: new Date() });
+      await setDoc(doc(db, "bannedEmails", email.toLowerCase()), {
+        bannedBy: currentUserUid,
+        bannedAt: new Date(),
+      });
       await deleteDoc(doc(db, "users", uid));
       await deleteDoc(doc(db, "roles", uid));
+      setConfirmRemoveUid(null);
       loadProfiles();
     } catch (err) {
       console.error("Error executing admin cleanup:", err);
@@ -384,216 +465,610 @@ const handleVisitWebsite = (profile: UserProfile) => {
   };
 
   const displayedProfiles = profiles
-    .filter((p) => (p.name || "").toLowerCase().includes(searchQuery.toLowerCase()))
+    .filter((p) => {
+      const q = searchQuery.toLowerCase();
+      return (
+        (p.name || "").toLowerCase().includes(q) ||
+        (`${p.batchYear || ""}bct${p.rollNumber || ""}`).toLowerCase().includes(q) ||
+        (p.skills || []).some((s) => s.toLowerCase().includes(q))
+      );
+    })
     .sort((a, b) => (sortAlpha ? (a.name || "").localeCompare(b.name || "") : 0));
 
   return (
-    <div className="max-w-7xl mx-auto py-12 px-6 font-serif text-[#111111] animate-fade-in">
-
+    <div className="max-w-7xl mx-auto py-8 sm:py-12 px-4 sm:px-6 text-[var(--text-primary)] animate-view-enter">
+      {/* Fullscreen Student Showcase Viewer */}
       {fullscreenWebsite && (
-        <div className="fixed inset-0 z-50 bg-white flex flex-col font-sans">
-          <div className="bg-neutral-900 text-white px-6 py-3 flex items-center justify-between shadow-lg">
-            <p className="text-xs font-mono text-neutral-300">EXPLORING ACTIVE HUB NODE: <span className="text-white font-bold">{fullscreenWebsite.name.toUpperCase()}</span></p>
-            <button onClick={() => setFullscreenWebsite(null)} className="bg-neutral-800 hover:bg-neutral-700 text-white p-1.5 rounded flex items-center gap-1 text-xs uppercase font-bold"><X className="w-4 h-4" /> Exit Site</button>
+        <div className="fixed inset-0 z-50 h-[100dvh] bg-white flex flex-col">
+          <div className="bg-[#141413] text-[#FAF9F6] px-4 sm:px-6 py-3 flex items-center justify-between gap-3 border-b border-[#2A2A28]">
+            <p className="text-xs font-mono text-[#A6A39B] min-w-0 truncate">
+              Personal page:{" "}
+              <span className="text-[#FAF9F6] font-semibold">{fullscreenWebsite.name}</span>
+            </p>
+            <button
+              type="button"
+              onClick={() => setFullscreenWebsite(null)}
+              className="min-h-[38px] shrink-0 bg-[#2A2A28] hover:bg-[#3A3A37] text-[#FAF9F6] px-3 py-1.5 rounded-md inline-flex items-center gap-1.5 text-xs font-medium"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Close</span>
+            </button>
           </div>
-          <iframe title="Immersive Website Portal" srcDoc={getCombinedSrcDoc()} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" className="w-full flex-1 border-none bg-white" />
+          <iframe
+            title="Student personal page"
+            srcDoc={getCombinedSrcDoc()}
+            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+            className="w-full flex-1 border-none bg-white"
+          />
         </div>
       )}
 
+      {/* Add Project Modal */}
       {addingProj && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 font-sans animate-fade-in">
-          <div className="bg-white border border-[#111111] w-full max-w-5xl shadow-2xl relative flex flex-col max-h-[90vh] rounded-[3px] overflow-hidden animate-scale-up">
-            <div className="flex items-center justify-between bg-[#111111] text-white px-6 py-4 flex-shrink-0">
-              <div className="flex items-center gap-2">
-                <Plus className="w-4 h-4 text-amber-400" />
-                <h3 className="text-xs uppercase font-bold tracking-widest">Enhanced Project Workspace Builder</h3>
+        <div
+          className="fixed inset-0 z-50 bg-[#141413]/60 backdrop-blur-xs flex items-center justify-center p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setAddingProj(false);
+          }}
+        >
+          <div className="bg-[var(--bg-canvas)] border-0 sm:border border-[var(--border-hairline)] w-full max-w-5xl shadow-2xl flex flex-col h-[100dvh] sm:h-auto sm:max-h-[90vh] rounded-none sm:rounded-lg overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] px-4 sm:px-6 py-3.5 sm:py-4 shrink-0">
+              <div className="min-w-0">
+                <h3 className="font-serif text-lg font-semibold text-[var(--text-primary)]">
+                  Add a project
+                </h3>
+                <p className="text-xs text-[var(--text-muted)] hidden sm:block">
+                  Supports Markdown headings, lists, links, tables, and image URLs.
+                </p>
               </div>
-              <div className="flex items-center gap-3">
-                <div className="flex bg-neutral-800 p-0.5 rounded text-xs">
-                  <button type="button" onClick={() => setProjectEditorTab("edit")} className={`px-2.5 py-1 rounded-[2px] transition-all font-bold ${projectEditorTab === "edit" ? "bg-white text-neutral-900" : "text-neutral-400 hover:text-white"}`}>Editor</button>
-                  <button type="button" onClick={() => setProjectEditorTab("preview")} className={`px-2.5 py-1 rounded-[2px] transition-all font-bold ${projectEditorTab === "preview" ? "bg-white text-neutral-900" : "text-neutral-400 hover:text-white"}`}>Live Preview</button>
+              <div className="flex items-center gap-2.5 ml-auto">
+                <div className="inline-flex bg-[var(--bg-subtle)] p-0.5 rounded-md border border-[var(--border-hairline)] text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setProjectEditorTab("edit")}
+                    className={`min-h-[34px] px-3 py-1 rounded font-medium transition-colors ${
+                      projectEditorTab === "edit"
+                        ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    Write
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProjectEditorTab("preview")}
+                    className={`min-h-[34px] px-3 py-1 rounded font-medium transition-colors ${
+                      projectEditorTab === "preview"
+                        ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    Preview
+                  </button>
                 </div>
-                <button onClick={() => setAddingProj(false)} className="text-neutral-400 hover:text-white transition-colors"><X className="w-5 h-5" /></button>
+                <button
+                  type="button"
+                  onClick={() => setAddingProj(false)}
+                  className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center p-2 border border-[var(--border-hairline)] rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--text-primary)]"
+                  aria-label="Close project editor"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
-            <form onSubmit={handleAddProject} className="flex-1 overflow-y-auto p-6 grid grid-cols-1 lg:grid-cols-3 gap-6 bg-white">
-              <div className="lg:col-span-2 space-y-4">
+
+            <form
+              onSubmit={handleAddProject}
+              className="flex-1 overflow-y-auto p-4 sm:p-6 pb-[max(1rem,env(safe-area-inset-bottom))] grid grid-cols-1 lg:grid-cols-3 gap-5 sm:gap-6"
+            >
+              <div
+                className={`lg:col-span-2 space-y-4 ${
+                  projectEditorTab === "preview" ? "hidden lg:block" : ""
+                }`}
+              >
                 <div>
-                  <label className="block text-[9px] uppercase font-bold mb-1 tracking-wider text-[#8A8A8A]">Project Title Name</label>
-                  <input type="text" required value={newProjTitle} onChange={(e) => setNewProjTitle(e.target.value)} className="w-full p-2.5 border border-[#E5E5E5] focus:border-[#111111] text-xs outline-none bg-[#FBFBFB]" placeholder="e.g., Cryptographic Node Relayer Interface" />
+                  <label className="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
+                    Project title
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newProjTitle}
+                    onChange={(e) => setNewProjTitle(e.target.value)}
+                    className="w-full px-3.5 py-2.5 border border-[var(--border-hairline)] rounded-md focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none bg-[var(--bg-surface)]"
+                    placeholder="e.g., Distributed File Sync CLI"
+                  />
                 </div>
-                <div className="grid grid-cols-2 gap-4">
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-[9px] uppercase font-bold mb-1 tracking-wider text-[#8A8A8A]">GitHub Code Repository Link</label>
-                    <input type="url" value={newProjGithub} onChange={(e) => setNewProjGithub(e.target.value)} className="w-full p-2.5 border border-[#E5E5E5] focus:border-[#111111] text-xs outline-none bg-[#FBFBFB]" placeholder="https://github.com/user/repo" />
+                    <label className="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
+                      GitHub repository URL
+                    </label>
+                    <input
+                      type="url"
+                      value={newProjGithub}
+                      onChange={(e) => setNewProjGithub(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-[var(--border-hairline)] rounded-md focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none bg-[var(--bg-surface)]"
+                      placeholder="https://github.com/user/repo"
+                    />
                   </div>
                   <div>
-                    <label className="block text-[9px] uppercase font-bold mb-1 tracking-wider text-[#8A8A8A]">Build Timeline Completion Date</label>
-                    <input type="date" value={newProjDate} onChange={(e) => setNewProjDate(e.target.value)} className="w-full p-2.5 border border-[#E5E5E5] focus:border-[#111111] text-xs outline-none bg-[#FBFBFB]" />
+                    <label className="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
+                      Completion date
+                    </label>
+                    <input
+                      type="date"
+                      value={newProjDate}
+                      onChange={(e) => setNewProjDate(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-[var(--border-hairline)] rounded-md focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] outline-none bg-[var(--bg-surface)]"
+                    />
                   </div>
                 </div>
+
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-[9px] uppercase font-bold tracking-wider text-[#8A8A8A]">Rich Workspace Configuration (Markdown Syntax Mode)</label>
-                    <div className="flex gap-0.5 bg-neutral-100 p-0.5 border border-neutral-200 rounded">
-                      <button type="button" onClick={() => injectSyntax("heading")} className="p-1 hover:bg-white text-neutral-700 rounded transition-colors"><Heading className="w-3.5 h-3.5" /></button>
-                      <button type="button" onClick={() => injectSyntax("bold")} className="p-1 hover:bg-white text-neutral-700 rounded transition-colors"><Type className="w-3.5 h-3.5" /></button>
-                      <button type="button" onClick={() => injectSyntax("list")} className="p-1 hover:bg-white text-neutral-700 rounded transition-colors"><List className="w-3.5 h-3.5" /></button>
-                      <button type="button" onClick={() => injectSyntax("table")} className="p-1 hover:bg-white text-neutral-700 rounded transition-colors"><Columns className="w-3.5 h-3.5" /></button>
-                      <button type="button" onClick={() => injectSyntax("link")} className="p-1 hover:bg-white text-neutral-700 rounded transition-colors"><Link className="w-3.5 h-3.5" /></button>
-                      <button type="button" onClick={() => injectSyntax("image")} className="p-1 hover:bg-white text-neutral-700 rounded transition-colors"><Image className="w-3.5 h-3.5" /></button>
-                      <button type="button" onClick={() => injectSyntax("rule")} className="p-1 hover:bg-white text-neutral-700 rounded transition-colors"><Minus className="w-3.5 h-3.5" /></button>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                      Description (Markdown)
+                    </label>
+                    <div className="flex flex-wrap gap-0.5 bg-[var(--bg-surface)] p-0.5 border border-[var(--border-hairline)] rounded-md">
+                      <button
+                        type="button"
+                        onClick={() => injectSyntax("heading")}
+                        title="Heading"
+                        className="p-2 sm:p-1.5 hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] rounded"
+                      >
+                        <Heading className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => injectSyntax("bold")}
+                        title="Bold"
+                        className="p-2 sm:p-1.5 hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] rounded"
+                      >
+                        <Type className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => injectSyntax("list")}
+                        title="Bullet list"
+                        className="p-2 sm:p-1.5 hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] rounded"
+                      >
+                        <List className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => injectSyntax("table")}
+                        title="Table"
+                        className="p-2 sm:p-1.5 hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] rounded"
+                      >
+                        <Columns className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => injectSyntax("link")}
+                        title="Link"
+                        className="p-2 sm:p-1.5 hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] rounded"
+                      >
+                        <Link className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => injectSyntax("image")}
+                        title="Image"
+                        className="p-2 sm:p-1.5 hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] rounded"
+                      >
+                        <Image className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => injectSyntax("rule")}
+                        title="Divider"
+                        className="p-2 sm:p-1.5 hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] rounded"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-                  <textarea id="projectRichEditor" required value={newProjDesc} onChange={(e) => setNewProjDesc(e.target.value)} className="w-full p-3 border border-[#E5E5E5] focus:border-[#111111] text-xs h-44 resize-none outline-none bg-[#FBFBFB] font-mono leading-relaxed" placeholder="Write or utilize the toolbar modules above..." />
+                  <textarea
+                    id="projectRichEditor"
+                    required
+                    value={newProjDesc}
+                    onChange={(e) => setNewProjDesc(e.target.value)}
+                    className="w-full p-3.5 border border-[var(--border-hairline)] rounded-md focus:border-[var(--text-primary)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] h-48 resize-none outline-none bg-[var(--bg-surface)] font-mono leading-relaxed"
+                    placeholder="Describe what you built, how it works, and any screenshots or links..."
+                  />
                 </div>
+
                 <div>
-                  <label className="block text-[9px] uppercase font-bold mb-1 tracking-wider text-[#8A8A8A]">Tech Stack (Comma separated)</label>
-                  <input type="text" value={newProjTags} onChange={(e) => setNewProjTags(e.target.value)} className="w-full p-2.5 border border-[#E5E5E5] focus:border-[#111111] text-xs outline-none bg-[#FBFBFB]" placeholder="react, rust, webgl, tailwind" />
+                  <label className="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
+                    Technologies & tags (comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={newProjTags}
+                    onChange={(e) => setNewProjTags(e.target.value)}
+                    className="w-full px-3.5 py-2.5 border border-[var(--border-hairline)] rounded-md focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none bg-[var(--bg-surface)]"
+                    placeholder="react, rust, embedded, python"
+                  />
                 </div>
               </div>
+
               <div className="flex flex-col gap-4">
-                <div className="border border-neutral-200 rounded p-4 bg-neutral-50/60 flex flex-col h-44">
-                  <div className="flex items-center gap-1.5 border-b border-neutral-200 pb-1.5 mb-2 flex-shrink-0">
-                    <Users className="w-3.5 h-3.5 text-[#111111]" />
-                    <span className="text-[10px] uppercase font-bold tracking-wider text-[#111111]">Attach Collaborators</span>
+                <div className="border border-[var(--border-hairline)] rounded-md p-4 bg-[var(--bg-surface)] flex flex-col h-48">
+                  <div className="flex items-center gap-1.5 border-b border-[var(--border-hairline)] pb-2 mb-2 shrink-0">
+                    <Users className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    <span className="text-xs font-medium text-[var(--text-primary)]">
+                      Tag collaborators
+                    </span>
                   </div>
                   <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
-                    {profiles.filter((p) => p.uid !== currentUserUid).map((member) => {
-                      const isChecked = selectedCollaborators.includes(member.uid);
-                      return (
-                        <label key={member.uid} className={`flex items-center justify-between p-2 rounded border transition-all cursor-pointer ${isChecked ? "bg-white border-[#111111] shadow-sm" : "bg-white/40 border-neutral-200 hover:bg-white"}`}>
-                          <div className="flex items-center gap-2">
-                            <img src={member.photoURL || `https://api.dicebear.com/7.x/identicon/svg?seed=${member.uid}`} alt="" className="w-5 h-5 border rounded-full object-cover" />
-                            <span className="text-xs font-medium text-neutral-800 truncate max-w-[140px]">{member.name}</span>
-                          </div>
-                          <input type="checkbox" checked={isChecked} onChange={() => handleToggleCollaborator(member.uid)} className="accent-neutral-900 rounded focus:ring-0 w-3.5 h-3.5" />
-                        </label>
-                      );
-                    })}
+                    {profiles
+                      .filter((p) => p.uid !== currentUserUid)
+                      .map((member) => {
+                        const isChecked = selectedCollaborators.includes(member.uid);
+                        return (
+                          <label
+                            key={member.uid}
+                            className={`flex items-center justify-between p-2 rounded border transition-colors cursor-pointer ${
+                              isChecked
+                                ? "bg-[var(--bg-accent-soft)] border-[var(--accent)]"
+                                : "bg-[var(--bg-canvas)] border-[var(--border-hairline)] hover:bg-[var(--bg-surface)]"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <img
+                                src={
+                                  member.photoURL ||
+                                  `https://api.dicebear.com/7.x/identicon/svg?seed=${member.uid}`
+                                }
+                                alt=""
+                                referrerPolicy="no-referrer"
+                                className="w-5 h-5 rounded-sm object-cover"
+                              />
+                              <span className="text-xs font-medium text-[var(--text-primary)] truncate">
+                                {member.name}
+                              </span>
+                            </div>
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => handleToggleCollaborator(member.uid)}
+                              className="accent-[var(--accent)] rounded w-3.5 h-3.5"
+                            />
+                          </label>
+                        );
+                      })}
                     {profiles.filter((p) => p.uid !== currentUserUid).length === 0 && (
-                      <p className="text-[11px] font-serif italic text-neutral-400 text-center pt-6">No members available.</p>
+                      <p className="text-xs text-[var(--text-muted)] text-center pt-6">
+                        No other students found.
+                      </p>
                     )}
                   </div>
                 </div>
-                <div className="border border-neutral-200 bg-white flex-1 flex flex-col rounded p-4 overflow-hidden min-h-[180px]">
+
+                <div className="border border-[var(--border-hairline)] bg-[var(--bg-surface)] flex-1 flex flex-col rounded-md p-4 overflow-hidden min-h-[200px]">
                   {projectEditorTab === "edit" ? (
-                    <div className="flex-1 flex flex-col justify-center items-center text-center text-neutral-400 p-4">
-                      <FileText className="w-7 h-7 text-neutral-300 mb-1.5 stroke-1" />
-                      <span className="text-[10px] uppercase font-bold tracking-wider text-neutral-400">Workspace Editor Active</span>
+                    <div className="flex-1 flex flex-col justify-center items-center text-center text-[var(--text-muted)] p-4">
+                      <FileText className="w-6 h-6 text-[var(--text-muted)] mb-2" />
+                      <span className="text-xs font-medium">
+                        Switch to Preview to inspect formatted Markdown
+                      </span>
                     </div>
                   ) : (
-                    <div className="flex-1 overflow-y-auto font-sans text-xs text-neutral-800 space-y-2 prose max-w-none">
-                      <h2 className="text-sm font-bold text-neutral-900 font-sans tracking-wide border-b border-neutral-200 pb-1 uppercase">{newProjTitle || "Untitled"}</h2>
-                      <div className="text-[9px] text-neutral-500 font-medium">
-                        Team: {currentUserProfile?.name || "Me"}
-                        {selectedCollaborators.map(uid => `, ${profiles.find(p => p.uid === uid)?.name || ""}`)}
+                    <div className="flex-1 overflow-y-auto space-y-2">
+                      <h4 className="font-serif text-base font-semibold text-[var(--text-primary)] border-b border-[var(--border-hairline)] pb-1.5">
+                        {newProjTitle || "Untitled project"}
+                      </h4>
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        By {currentUserProfile?.name || "You"}
+                        {selectedCollaborators.map(
+                          (uid) =>
+                            `, ${profiles.find((p) => p.uid === uid)?.name || ""}`
+                        )}
                       </div>
-                      <div className="whitespace-pre-wrap font-serif text-[11px] leading-relaxed text-neutral-700 bg-neutral-50/40 p-2 border border-dashed rounded">
-                        {newProjDesc || <span className="text-neutral-400 italic">Empty.</span>}
-                      </div>
+                      <MarkdownContent content={newProjDesc || "Nothing written yet."} />
                     </div>
                   )}
                 </div>
               </div>
-              <div className="lg:col-span-3 flex justify-end gap-3 pt-3 border-t border-neutral-100 flex-shrink-0">
-                <button type="button" onClick={() => setAddingProj(false)} className="px-5 py-2.5 border border-[#E5E5E5] text-xs font-bold uppercase tracking-widest hover:bg-neutral-50 rounded-[2px]">Discard</button>
-                <button type="submit" className="px-8 py-2.5 bg-[#111111] text-white hover:bg-neutral-800 text-xs font-bold uppercase tracking-widest rounded-[2px]">Deploy Workspace Core</button>
+
+              <div className="lg:col-span-3 flex justify-end gap-3 pt-4 border-t border-[var(--border-hairline)] shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setAddingProj(false)}
+                  className="px-4 py-2 border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-medium rounded-md hover:border-[var(--text-primary)]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-6 py-2 bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] text-xs font-medium rounded-md"
+                >
+                  Publish project
+                </button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      <div className="mb-6 flex flex-wrap gap-4 items-center justify-between border-b border-[#111111] pb-4">
+      {/* Page Header */}
+      <div className="mb-8 flex flex-wrap gap-4 items-end justify-between border-b border-[var(--border-hairline)] pb-6">
         <div>
-          <span className="block font-sans text-[10px] font-bold uppercase tracking-[0.2em] text-[#8A8A8A] mb-2">PORTAL NETWORKS</span>
-          <h2 className="text-3xl font-serif font-bold text-[#111111]">{viewMode === "clan" ? "The Clan" : "My Base Center"}</h2>
-          <p className="text-sm italic text-[#8A8A8A]">{viewMode === "clan" ? "Connecting every active node in our circle." : "Refine your profile, projects, and showcase."}</p>
+          <span className="block text-xs font-medium uppercase tracking-[0.14em] text-[var(--text-muted)] mb-2">
+            Class directory
+          </span>
+          <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[var(--text-primary)] tracking-tight">
+            {viewMode === "clan" ? "Students & personal pages" : "My profile & projects"}
+          </h2>
+          <p className="text-sm text-[var(--text-secondary)] mt-1.5">
+            {viewMode === "clan"
+              ? "Browse BCT 082 student profiles, open their custom HTML/CSS pages, or send a direct message."
+              : "Update your directory details, manage your projects, and edit your custom showcase page."}
+          </p>
         </div>
+
         {isAuthenticated && (
-          <div className="flex items-center gap-3 font-sans">
-            <button onClick={() => { setViewMode("clan"); setActiveSandbox(null); }} className={`px-4 py-2 text-xs font-bold uppercase tracking-widest transition-all rounded-[2px] ${viewMode === "clan" && !activeSandbox ? "bg-[#111111] text-white" : "border border-[#E5E5E5] text-[#111111] hover:border-[#111111]"}`}>The Clan</button>
-            <button onClick={() => setViewMode("my-profile")} className={`px-4 py-2 text-xs font-bold uppercase tracking-widest transition-all rounded-[2px] ${viewMode === "my-profile" ? "bg-[#111111] text-white" : "border border-[#E5E5E5] text-[#111111] hover:border-[#111111]"}`}>My Profile</button>
+          <div className="inline-flex rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode("clan");
+                setActiveSandbox(null);
+              }}
+              className={`px-4 py-1.5 text-xs font-medium rounded transition-colors ${
+                viewMode === "clan" && !activeSandbox
+                  ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              Directory
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("my-profile")}
+              className={`px-4 py-1.5 text-xs font-medium rounded transition-colors ${
+                viewMode === "my-profile"
+                  ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              My profile
+            </button>
           </div>
         )}
       </div>
 
-      {viewMode === "clan" && (
-        <div className="mb-8 flex flex-wrap gap-3 items-center font-sans">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-3.5 h-3.5 text-[#8A8A8A] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search nodes by name..."
-              className="w-full pl-9 pr-3 py-2 border border-[#E5E5E5] focus:border-[#111111] text-xs outline-none bg-white"
-            />
-          </div>
+      {profileSavedMsg && viewMode === "clan" && (
+        <div className="mb-6 px-4 py-2.5 bg-[var(--bg-surface)] border border-[var(--accent)] rounded-md flex items-center justify-between text-xs text-[var(--text-primary)]">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <Check className="w-3.5 h-3.5 text-[var(--accent-ink)]" />
+            {profileSavedMsg}
+          </span>
           <button
-            onClick={() => setSortAlpha((prev) => !prev)}
-            className={`px-3 py-2 text-[10px] font-bold uppercase tracking-widest border rounded-[2px] flex items-center gap-1.5 transition-all ${sortAlpha ? "bg-[#111111] text-white border-[#111111]" : "border-[#E5E5E5] text-[#111111] hover:border-[#111111]"}`}
+            type="button"
+            onClick={() => setProfileSavedMsg("")}
+            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           >
-            <ArrowDownAZ className="w-3.5 h-3.5" /> {sortAlpha ? "Sorted A–Z" : "Sort A–Z"}
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
+      {/* Search & Sort Controls */}
+      {viewMode === "clan" && (
+        <div className="mb-6 sm:mb-8 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search classmates by name, roll number, or skill..."
+              className="w-full pl-9 pr-3 py-2.5 border border-[var(--border-hairline)] rounded-md focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none bg-[var(--bg-surface)]"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setSortAlpha((prev) => !prev)}
+            className={`min-h-[42px] shrink-0 px-3.5 py-2.5 text-xs font-medium border rounded-md inline-flex items-center justify-center gap-1.5 transition-colors ${
+              sortAlpha
+                ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] border-[var(--btn-primary-bg)]"
+                : "bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--text-primary)]"
+            }`}
+          >
+            <ArrowDownAZ className="w-4 h-4" />
+            <span>{sortAlpha ? "Sorted A–Z" : "Sort A–Z"}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Student Directory Grid */}
       {viewMode === "clan" && (
         <>
           {loading ? (
-            <div className="text-center font-sans text-xs uppercase tracking-widest py-12 text-[#8A8A8A]">Assembling network directory...</div>
+            <div className="text-center text-sm py-16 text-[var(--text-muted)]">
+              Loading student directory...
+            </div>
           ) : permissionDenied ? (
-            <div className="text-center font-serif py-12 text-[#8A8A8A] italic border border-dashed border-[#E5E5E5] bg-[#F9F9F9] px-6">
-              Public directory reads are blocked by Firestore security rules. Update <code className="font-mono text-xs not-italic text-[#111111]">firestore.rules</code> to allow public reads on <code className="font-mono text-xs not-italic text-[#111111]">users</code>, <code className="font-mono text-xs not-italic text-[#111111]">roles</code>, and <code className="font-mono text-xs not-italic text-[#111111]">showcases</code> to display profiles to visitors without an account.
+            <div className="text-center py-12 text-sm text-[var(--text-muted)] border border-dashed border-[var(--border-hairline)] rounded-md bg-[var(--bg-surface)] px-6">
+              Public directory reads are blocked by Firestore security rules. Update{" "}
+              <code className="font-mono text-xs text-[var(--text-primary)]">firestore.rules</code>{" "}
+              to allow public reads on{" "}
+              <code className="font-mono text-xs text-[var(--text-primary)]">users</code>,{" "}
+              <code className="font-mono text-xs text-[var(--text-primary)]">roles</code>, and{" "}
+              <code className="font-mono text-xs text-[var(--text-primary)]">showcases</code>.
             </div>
           ) : profiles.length === 0 ? (
-            <div className="text-center font-serif py-12 text-[#8A8A8A] italic border border-dashed border-[#E5E5E5] bg-[#F9F9F9]">No active members found.</div>
+            <div className="text-center py-12 text-sm text-[var(--text-muted)] border border-dashed border-[var(--border-hairline)] rounded-md bg-[var(--bg-surface)]">
+              No student profiles found yet.
+            </div>
           ) : displayedProfiles.length === 0 ? (
-            <div className="text-center font-serif py-12 text-[#8A8A8A] italic border border-dashed border-[#E5E5E5] bg-[#F9F9F9]">No nodes match "{searchQuery}".</div>
+            <div className="text-center py-12 text-sm text-[var(--text-muted)] border border-dashed border-[var(--border-hairline)] rounded-md bg-[var(--bg-surface)]">
+              No classmates match "{searchQuery}".
+            </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {displayedProfiles.map((profile) => {
-                const userRole = roles[profile.uid] || "student";
+                const role = roles[profile.uid] || "student";
                 const isMe = profile.uid === currentUserUid;
                 const canRemove = currentUserRole === "admin" && !isMe;
+                const isConfirmingRemove = confirmRemoveUid === profile.uid;
+
                 return (
-                  <div key={profile.uid} className="border border-[#E5E5E5] bg-white p-6 hover:border-[#111111] transition-all duration-200 flex flex-col justify-between">
+                  <div
+                    key={profile.uid}
+                    className="border border-[var(--border-hairline)] bg-[var(--bg-surface)] rounded-md p-6 hover:border-[var(--text-primary)] transition-colors flex flex-col justify-between"
+                  >
                     <div>
-                      <div className="flex items-center gap-4 mb-4">
-                        <img src={profile.photoURL || `https://api.dicebear.com/7.x/identicon/svg?seed=${profile.uid}`} alt={profile.name} className="w-12 h-12 border border-[#E5E5E5] object-cover" />
-                        <div>
-                          <h3 className="font-sans font-bold text-base text-[#111111] leading-tight uppercase tracking-wide">{profile.name}</h3>
-                          {profile.rollNumber && profile.batchYear ? <p className="text-[10px] font-mono text-[#8A8A8A]">{profile.batchYear}BCT{profile.rollNumber}</p> : <p className="text-[9px] font-sans text-[#8A8A8A] uppercase tracking-wider italic">Node Setup Incomplete</p>}
+                      <div className="flex items-start gap-4 mb-4">
+                        <img
+                          src={
+                            profile.photoURL ||
+                            `https://api.dicebear.com/7.x/identicon/svg?seed=${profile.uid}`
+                          }
+                          alt={profile.name}
+                          referrerPolicy="no-referrer"
+                          className="w-12 h-12 rounded-md border border-[var(--border-hairline)] object-cover bg-[var(--bg-subtle)] shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <h3 className="font-serif font-semibold text-lg text-[var(--text-primary)] leading-snug truncate">
+                              {profile.name}
+                            </h3>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-muted)]">
+                            {profile.rollNumber && profile.batchYear ? (
+                              <span className="font-mono tabular-nums">
+                                {profile.batchYear}BCT{profile.rollNumber}
+                              </span>
+                            ) : (
+                              <span>Profile incomplete</span>
+                            )}
+                            {role !== "student" && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-medium text-[var(--accent-ink)]">
+                                  {ROLE_LABELS[role] || role}
+                                </span>
+                              </>
+                            )}
+                          </div>
                         </div>
                       </div>
-                      <div className="mb-4"><span className="inline-block px-2 py-0.5 text-[8px] font-sans font-bold uppercase tracking-widest border border-[#111111] text-[#111111]">{userRole.toUpperCase()}</span></div>
+
                       {profile.skills && profile.skills.length > 0 ? (
-                        <div className="flex flex-wrap gap-1 mb-6">{profile.skills.map((skill) => <span key={skill} className="px-2 py-0.5 bg-[#F9F9F9] border border-[#E5E5E5] text-[9px] font-sans font-bold uppercase tracking-wider text-[#8A8A8A]">|{skill}</span>)}</div>
-                      ) : <p className="text-xs text-[#8A8A8A] italic font-serif mb-6">Unlisted specializations.</p>}
+                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed mb-5">
+                          {profile.skills.join(" · ")}
+                        </p>
+                      ) : (
+                        <p className="text-xs text-[var(--text-muted)] italic mb-5">
+                          No skills listed yet.
+                        </p>
+                      )}
                     </div>
+
                     <div>
-                      <div className="flex items-center gap-3 mb-6 border-t border-[#E5E5E5] pt-4">
-                        {profile.socials?.github && <a href={`https://github.com/${profile.socials.github}`} target="_blank" rel="noreferrer" className="text-[#8A8A8A] hover:text-[#111111]"><Github className="w-4 h-4" /></a>}
-                        {profile.socials?.linkedin && <a href={`https://linkedin.com/in/${profile.socials.linkedin}`} target="_blank" rel="noreferrer" className="text-[#8A8A8A] hover:text-[#111111]"><Linkedin className="w-4 h-4" /></a>}
-                      </div>
-                      <div className={`grid gap-2 ${isAuthenticated ? "grid-cols-2" : "grid-cols-1"}`}>
+                      {(profile.socials?.github || profile.socials?.linkedin) && (
+                        <div className="flex items-center gap-3 mb-4 border-t border-[var(--border-soft)] pt-3.5">
+                          {profile.socials?.github && (
+                            <a
+                              href={`https://github.com/${profile.socials.github}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                            >
+                              <Github className="w-3.5 h-3.5" />
+                              <span>GitHub</span>
+                            </a>
+                          )}
+                          {profile.socials?.linkedin && (
+                            <a
+                              href={`https://linkedin.com/in/${profile.socials.linkedin}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                            >
+                              <Linkedin className="w-3.5 h-3.5" />
+                              <span>LinkedIn</span>
+                            </a>
+                          )}
+                        </div>
+                      )}
+
+                      <div
+                        className={`grid gap-2 ${
+                          isAuthenticated ? "grid-cols-2" : "grid-cols-1"
+                        }`}
+                      >
                         <button
+                          type="button"
                           onClick={() => handleVisitWebsite(profile)}
-                          className="bg-white hover:bg-[#F9F9F9] text-[#111111] border border-[#E5E5E5] hover:border-[#111111] py-2 text-[9px] font-sans font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-1 rounded-[2px]"
+                          className="min-h-[40px] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:border-[var(--text-primary)] py-2 px-3 text-xs font-medium transition-colors flex items-center justify-center gap-1.5 rounded-md"
                         >
-                          <Globe className="w-3.5 h-3.5" />Visit Website
+                          <Globe className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                          <span>Personal site</span>
                         </button>
-                        {isAuthenticated && (
-                          !isMe ? (
-                            <button onClick={() => setChatTarget({ uid: profile.uid, name: profile.name })} className="bg-[#111111] text-white py-2 text-[9px] font-sans font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-1 rounded-[2px]"><MessageSquare className="w-3.5 h-3.5" />Chat 1:1</button>
+
+                        {isAuthenticated &&
+                          (!isMe ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setChatTarget({ uid: profile.uid, name: profile.name })
+                              }
+                              className="min-h-[40px] bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-text)] py-2 px-3 text-xs font-medium transition-colors flex items-center justify-center gap-1.5 rounded-md"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                              <span>Message</span>
+                            </button>
                           ) : (
-                            <button onClick={() => setViewMode("my-profile")} className="border border-dashed border-[#111111] text-[#111111] bg-amber-50 hover:bg-amber-100 flex items-center justify-center py-2 text-[9px] font-sans font-bold uppercase tracking-widest transition-all rounded-[2px]">Edit Space</button>
-                          )
-                        )}
+                            <button
+                              type="button"
+                              onClick={() => setViewMode("my-profile")}
+                              className="min-h-[40px] border border-[var(--accent)] bg-[var(--bg-accent-soft)] hover:bg-[var(--bg-accent-hover)] text-[var(--text-primary)] flex items-center justify-center py-2 px-3 text-xs font-medium transition-colors rounded-md"
+                            >
+                              Edit profile
+                            </button>
+                          ))}
                       </div>
-                      {isAuthenticated && canRemove && <button onClick={() => handleRemoveProfile(profile.uid, profile.email)} disabled={removingUid === profile.uid} className="w-full mt-2 border border-red-600 text-red-600 hover:bg-red-600 hover:text-white py-2 text-[9px] font-sans font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-1 rounded-[2px]"><UserX className="w-3.5 h-3.5" />Eject Node</button>}
+
+                      {isAuthenticated && canRemove && (
+                        isConfirmingRemove ? (
+                          <div className="mt-2 p-2.5 border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 rounded-md flex items-center justify-between gap-2 text-xs">
+                            <span className="text-red-800 dark:text-red-200 font-medium truncate">
+                              Remove {profile.name}?
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRemoveUid(null)}
+                                className="px-2 py-1 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded text-[var(--text-secondary)]"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={removingUid === profile.uid}
+                                onClick={() => handleRemoveProfile(profile.uid, profile.email)}
+                                className="px-2 py-1 bg-red-700 text-white rounded font-medium"
+                              >
+                                Confirm
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveUid(profile.uid)}
+                            className="w-full mt-2 border border-red-300 dark:border-red-900/70 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 py-1.5 text-xs font-medium transition-colors flex items-center justify-center gap-1.5 rounded-md"
+                          >
+                            <UserX className="w-3.5 h-3.5" />
+                            <span>Remove member</span>
+                          </button>
+                        )
+                      )}
                     </div>
                   </div>
                 );
@@ -603,50 +1078,221 @@ const handleVisitWebsite = (profile: UserProfile) => {
         </>
       )}
 
+      {/* My Profile Workspace */}
       {isAuthenticated && viewMode === "my-profile" && (
-        <div className="space-y-8 animate-fade-in">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-12 bg-[#F9F9F9] p-8 border border-[#E5E5E5]">
-            <div className="lg:col-span-2">
-              <div className="flex justify-between items-center border-b border-[#E5E5E5] pb-2 mb-6">
-                <h3 className="text-xl font-serif font-bold text-[#111111]">Configure Identity Node</h3>
-                <button onClick={() => handleOpenShowcase(currentUserUid, currentUserProfile?.name || "My Space", true, currentUserProfile || undefined)} className="bg-amber-500 text-neutral-900 text-xs font-sans font-bold uppercase tracking-wider px-3 py-1.5 flex items-center gap-1.5 hover:bg-amber-600 transition-all rounded-[2px]"><Code className="w-3.5 h-3.5" /> Customize HTML/CSS Space</button>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 bg-[var(--bg-surface)] p-4 sm:p-8 border border-[var(--border-hairline)] rounded-md animate-view-enter">
+          <div className="lg:col-span-2">
+            <div className="flex flex-wrap justify-between items-center gap-3 border-b border-[var(--border-hairline)] pb-4 mb-6">
+              <div>
+                <h3 className="font-serif text-xl font-semibold text-[var(--text-primary)]">
+                  Profile details
+                </h3>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  Visible in the class directory and on your projects.
+                </p>
               </div>
-              <form onSubmit={handleSaveProfile} className="space-y-4 font-sans">
-                <div className="grid grid-cols-2 gap-4">
-                  <div><label className="block text-[9px] uppercase font-bold mb-1 tracking-wider text-[#8A8A8A]">Full Name</label><input type="text" required value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full p-2 border border-[#E5E5E5] bg-white text-xs outline-none" /></div>
-                  <div><label className="block text-[9px] uppercase font-bold mb-1 tracking-wider text-[#8A8A8A]">Profile Image URL</label><input type="text" value={editPhotoURL} onChange={(e) => setEditPhotoURL(e.target.value)} className="w-full p-2 border border-[#E5E5E5] bg-white text-xs outline-none" /></div>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div><label className="block text-[9px] uppercase font-bold mb-1 tracking-wider text-[#8A8A8A]">Roll Number</label><input type="text" value={editRoll} onChange={(e) => setEditRoll(e.target.value)} className="w-full p-2 border border-[#E5E5E5] bg-white text-xs outline-none" /></div>
-                  <div><label className="block text-[9px] uppercase font-bold mb-1 tracking-wider text-[#8A8A8A]">Batch Year</label><input type="text" value={editBatch} onChange={(e) => setEditBatch(e.target.value)} className="w-full p-2 border border-[#E5E5E5] bg-white text-xs outline-none" /></div>
-                </div>
-                <div><label className="block text-[9px] uppercase font-bold mb-1 tracking-wider text-[#8A8A8A]">Skills (Comma separated)</label><input type="text" value={editSkills} onChange={(e) => setEditSkills(e.target.value)} className="w-full p-2 border border-[#E5E5E5] bg-white text-xs outline-none" /></div>
-                <div className="grid grid-cols-3 gap-2">
-                  <div><label className="block text-[9px] uppercase font-bold mb-1 tracking-wider text-[#8A8A8A]">GitHub</label><input type="text" value={editGithub} onChange={(e) => setEditGithub(e.target.value)} className="w-full p-2 border border-[#E5E5E5] bg-white text-xs outline-none" /></div>
-                  <div><label className="block text-[9px] uppercase font-bold mb-1 tracking-wider text-[#8A8A8A]">LinkedIn</label><input type="text" value={editLinkedin} onChange={(e) => setEditLinkedin(e.target.value)} className="w-full p-2 border border-[#E5E5E5] bg-white text-xs outline-none" /></div>
-                  <div><label className="block text-[9px] uppercase font-bold mb-1 tracking-wider text-[#8A8A8A]">Website</label><input type="text" value={editWebsite} onChange={(e) => setEditWebsite(e.target.value)} className="w-full p-2 border border-[#E5E5E5] bg-white text-xs outline-none" /></div>
-                </div>
-                <button type="submit" className="w-full bg-[#111111] text-white hover:bg-neutral-800 py-3 text-xs font-sans font-bold uppercase tracking-widest transition-all rounded-[2px]">Commit Changes</button>
-              </form>
+              <button
+                type="button"
+                onClick={() =>
+                  handleOpenShowcase(
+                    currentUserUid,
+                    currentUserProfile?.name || "My Space",
+                    true,
+                    currentUserProfile || undefined
+                  )
+                }
+                className="w-full sm:w-auto min-h-[40px] bg-[var(--bg-accent-soft)] border border-[var(--accent)] text-[var(--text-primary)] text-xs font-medium px-3.5 py-2 inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-accent-hover)] transition-colors rounded-md"
+              >
+                <Code className="w-3.5 h-3.5 text-[var(--accent-ink)]" />
+                <span>Customize HTML/CSS Space</span>
+              </button>
             </div>
-            <div className="flex flex-col border-t lg:border-t-0 lg:border-l border-[#E5E5E5] pt-6 lg:pt-0 lg:pl-8">
-              <div className="flex justify-between items-baseline mb-6">
-                <h3 className="text-xl font-serif font-bold text-[#111111]">Active Projects</h3>
-                <button onClick={() => setAddingProj(true)} className="border border-[#111111] bg-white px-2.5 py-1 text-[10px] font-sans font-bold uppercase tracking-wider hover:bg-neutral-100 transition-all flex items-center gap-1"><Plus className="w-3.5 h-3.5" /> Add Project</button>
+
+            <form onSubmit={handleSaveProfile} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
+                    Full name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="w-full px-3.5 py-2 border border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
+                    Profile photo URL
+                  </label>
+                  <input
+                    type="text"
+                    value={editPhotoURL}
+                    onChange={(e) => setEditPhotoURL(e.target.value)}
+                    className="w-full px-3.5 py-2 border border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] outline-none"
+                  />
+                </div>
               </div>
-              <div className="flex-1 overflow-y-auto max-h-[280px] space-y-2 pr-1 font-sans">
-                {myProjects.length === 0 ? (
-                  <div className="text-xs text-[#8A8A8A] font-serif italic text-center py-8">No projects yet.</div>
-                ) : myProjects.map((proj) => (
-                  <div key={proj.id} className="flex items-center justify-between p-3.5 border border-[#E5E5E5] bg-white text-xs animate-fade-in">
-                    <div>
-                      <div className="font-bold text-[#111111] uppercase tracking-wider">{proj.title}</div>
-                      <div className="text-[9px] text-[#8A8A8A] uppercase tracking-wider mt-0.5">{proj.date}</div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
+                    Roll number
+                  </label>
+                  <input
+                    type="text"
+                    value={editRoll}
+                    onChange={(e) => setEditRoll(e.target.value)}
+                    className="w-full px-3.5 py-2 border border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] font-mono outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
+                    Batch year
+                  </label>
+                  <input
+                    type="text"
+                    value={editBatch}
+                    onChange={(e) => setEditBatch(e.target.value)}
+                    className="w-full px-3.5 py-2 border border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] font-mono outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
+                  Skills & interests (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={editSkills}
+                  onChange={(e) => setEditSkills(e.target.value)}
+                  className="w-full px-3.5 py-2 border border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] outline-none"
+                  placeholder="C++, Embedded Systems, TypeScript, ML"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
+                    GitHub username
+                  </label>
+                  <input
+                    type="text"
+                    value={editGithub}
+                    onChange={(e) => setEditGithub(e.target.value)}
+                    className="w-full px-3.5 py-2 border border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
+                    LinkedIn handle
+                  </label>
+                  <input
+                    type="text"
+                    value={editLinkedin}
+                    onChange={(e) => setEditLinkedin(e.target.value)}
+                    className="w-full px-3.5 py-2 border border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
+                    Website
+                  </label>
+                  <input
+                    type="text"
+                    value={editWebsite}
+                    onChange={(e) => setEditWebsite(e.target.value)}
+                    className="w-full px-3.5 py-2 border border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] focus:border-[var(--text-primary)] text-sm text-[var(--text-primary)] outline-none"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] py-2.5 text-sm font-medium transition-colors rounded-md"
+              >
+                Save profile
+              </button>
+            </form>
+          </div>
+
+          <div className="flex flex-col border-t lg:border-t-0 lg:border-l border-[var(--border-hairline)] pt-6 lg:pt-0 lg:pl-8">
+            <div className="flex justify-between items-center mb-5">
+              <h3 className="font-serif text-xl font-semibold text-[var(--text-primary)]">
+                My projects
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAddingProj(true)}
+                className="border border-[var(--text-primary)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-3 py-1.5 text-xs font-medium rounded-md hover:bg-[var(--bg-canvas)] transition-colors inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add project</span>
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto max-h-[340px] space-y-2.5 pr-1">
+              {myProjects.length === 0 ? (
+                <div className="text-xs text-[var(--text-muted)] text-center py-10 border border-dashed border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)]">
+                  No projects submitted yet.
+                </div>
+              ) : (
+                myProjects.map((proj) => (
+                  <div
+                    key={proj.id}
+                    className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-md text-xs space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[var(--text-primary)] truncate">
+                          {proj.title}
+                        </div>
+                        <div className="text-[11px] font-mono text-[var(--text-muted)] mt-0.5 tabular-nums">
+                          {proj.date}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmDeleteProjId(
+                            confirmDeleteProjId === proj.id ? null : proj.id
+                          )
+                        }
+                        className="text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 p-1.5 rounded transition-colors shrink-0"
+                        title="Delete project"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                    <button onClick={() => handleDeleteProject(proj.id)} className="text-red-600 hover:bg-red-50 p-1 rounded transition-all"><Trash2 className="w-3.5 h-3.5" /></button>
+
+                    {confirmDeleteProjId === proj.id && (
+                      <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2">
+                        <span className="text-red-800 dark:text-red-300 font-medium">
+                          Delete this project?
+                        </span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteProjId(null)}
+                            className="px-2 py-1 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded text-[var(--text-secondary)]"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProject(proj.id)}
+                            className="px-2 py-1 bg-red-700 text-white rounded font-medium"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                ))}
-              </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -660,7 +1306,18 @@ const handleVisitWebsite = (profile: UserProfile) => {
           onClose={() => setActiveSandbox(null)}
         />
       )}
-      {chatTarget && currentUserProfile && <ChatModal currentUid={currentUserUid} currentName={currentUserProfile.name} targetUid={chatTarget.uid} targetName={chatTarget.name} onClose={() => setChatTarget(null)} />}
+
+      {chatTarget && currentUserProfile && (
+        <ChatModal
+          currentUid={currentUserUid}
+          currentName={currentUserProfile.name}
+          currentUserRole={currentUserRole}
+          targetUid={chatTarget.uid}
+          targetName={chatTarget.name}
+          onClose={() => setChatTarget(null)}
+          onUnreadChange={onUnreadChange}
+        />
+      )}
     </div>
   );
 }

@@ -19,7 +19,10 @@ service cloud.firestore {
     
     // Helper function to check if email is in the Exception Emails list
     function isExceptionEmail(email) {
-      return exists(/databases/$(database)/documents/exceptionEmails/$(email));
+      return email != null && (
+        exists(/databases/$(database)/documents/exceptionEmails/$(email)) ||
+        exists(/databases/$(database)/documents/exceptionEmails/$(email.lower()))
+      );
     }
     
     // Helper function to check if email is valid (matches pattern or exception)
@@ -49,6 +52,11 @@ service cloud.firestore {
       return isAdmin() || hasRole('moderator') || hasRole('cr') || hasRole('locus_cr');
     }
 
+    // Check if user can post to the Class broadcast group chat (CR, Locus CR, or Admin)
+    function canPostClassChat() {
+      return isVerified() && (isAdmin() || hasRole('cr') || hasRole('locus_cr'));
+    }
+
     // Deny-by-default root fallback
     match /{document=**} {
       allow read, write: if false;
@@ -58,7 +66,10 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if true;
       allow create: if isVerified() && request.auth.uid == uid && isValidEmail();
-      allow update: if isVerified() && request.auth.uid == uid;
+      allow update: if isVerified() && (
+        request.auth.uid == uid ||
+        (isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']))
+      );
       allow delete: if isAdmin();
     }
 
@@ -75,9 +86,10 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
-    // 3. Exception Emails collection
+    // 3. Exception Emails collection (get by exact email allowed for login check; listing stays verified-only)
     match /exceptionEmails/{email} {
-      allow read: if isVerified();
+      allow get: if true;
+      allow list: if isVerified();
       allow write: if isAdmin();
     }
 
@@ -100,7 +112,12 @@ service cloud.firestore {
 
     // 6. Messages (1:1 chat)
     match /messages/{chatId} {
-      allow read, write: if isVerified() && chatId.split("_").hasAny([request.auth.uid]);
+      allow get: if isVerified() && chatId.split("_").hasAny([request.auth.uid]);
+      allow list: if isVerified() && request.auth.uid in resource.data.participants;
+      allow create, update: if isVerified() &&
+        chatId.split("_").hasAny([request.auth.uid]) &&
+        request.resource.data.participants is list &&
+        request.auth.uid in request.resource.data.participants;
       
       match /thread/{msgId} {
         allow read: if isVerified() && chatId.split("_").hasAny([request.auth.uid]);
@@ -122,6 +139,26 @@ service cloud.firestore {
     match /bannedEmails/{email} {
       allow read: if isVerified();
       allow write: if isAdmin();
+    }
+
+    // 9. Chat abuse reports
+    match /reports/{reportId} {
+      allow create: if isVerified() && request.resource.data.reporterUid == request.auth.uid;
+      allow read, update, delete: if isAdminOrModerator();
+    }
+
+    // 10. Group chats (e.g. Class channel where CR, Locus CR, and Admin can post)
+    match /groupChats/{groupId} {
+      allow read: if isVerified();
+      allow create, update: if canPostClassChat();
+      allow delete: if isAdmin();
+
+      match /thread/{msgId} {
+        allow read: if isVerified();
+        allow create: if canPostClassChat() &&
+                      request.resource.data.senderUid == request.auth.uid;
+        allow update, delete: if isAdmin();
+      }
     }
   }
 }

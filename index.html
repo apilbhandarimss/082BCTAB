@@ -2,8 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>BCTAB</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>BCT 082 — Pulchowk Campus Class Portal</title>
+    <meta name="description" content="Class portal for Pulchowk Campus BCT 082 students — directory, project showcase, events, and student messaging." />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("bctab_theme");
+          if (t === "dark" || (!t && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+            document.documentElement.classList.add("dark");
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

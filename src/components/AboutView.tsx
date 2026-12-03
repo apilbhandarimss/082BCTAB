@@ -1,28 +1,31 @@
 import React, { useEffect, useState } from "react";
-import { Calendar, Github, ExternalLink, Users, Terminal, ChevronDown, ChevronUp, FileCode } from "lucide-react";
+import { Calendar, Github, ExternalLink, ChevronDown, ChevronUp, ArrowUpRight, Layers } from "lucide-react";
 import { collection, getDocs, query, orderBy } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { Project, UserProfile } from "../types";
+import MarkdownContent, { stripMarkdownSyntax } from "./MarkdownContent";
+import ProjectDetailModal from "./ProjectDetailModal";
 
 export default function AboutView() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [profilesMap, setProfilesMap] = useState<Record<string, UserProfile>>({});
   const [loading, setLoading] = useState<boolean>(true);
-  
-  // Track expanded descriptions by project ID
   const [expandedLogs, setExpandedLogs] = useState<Record<string, boolean>>({});
+  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
 
   useEffect(() => {
     async function loadTimelineData() {
       try {
         setLoading(true);
 
-        const usersSnap = await getDocs(collection(db, "users"));
-        const usersDictionary: Record<string, UserProfile> = {};
-        usersSnap.forEach((uDoc) => {
-          usersDictionary[uDoc.id] = { uid: uDoc.id, ...uDoc.data() } as UserProfile;
-        });
-        setProfilesMap(usersDictionary);
+        const usersSnap = await getDocs(collection(db, "users")).catch(() => null);
+        if (usersSnap) {
+          const usersDictionary: Record<string, UserProfile> = {};
+          usersSnap.forEach((uDoc) => {
+            usersDictionary[uDoc.id] = { uid: uDoc.id, ...uDoc.data() } as UserProfile;
+          });
+          setProfilesMap(usersDictionary);
+        }
 
         const projectsRef = collection(db, "projects");
         const q = query(projectsRef, orderBy("date", "desc"));
@@ -48,206 +51,232 @@ export default function AboutView() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto py-12 px-6 font-mono text-[#111111] animate-fade-in selection:bg-amber-100">
-      
-      {/* Overview Block - Minimalist Corporate Terminal Design */}
-      <div className="border border-[#111111] p-8 mb-16 bg-[#FFFFFF] shadow-[4px_4px_0px_0px_rgba(17,17,17,1)] relative overflow-hidden">
-        <div className="absolute top-0 right-0 bg-[#111111] text-white px-3 py-1 text-[9px] font-bold uppercase tracking-widest">
-          SYS // YEARBOOK_INIT
-        </div>
-        
-        <span className="block text-[10px] font-bold uppercase tracking-[0.2em] text-[#8A8A8A] mb-3 flex items-center gap-2">
-          <Terminal className="w-3 h-3 text-amber-500 animate-pulse" /> INSTITUTIONAL ARCHIVE
+    <div className="max-w-6xl mx-auto py-8 sm:py-12 px-4 sm:px-6 text-[var(--text-primary)] animate-view-enter">
+      {/* Institutional Overview */}
+      <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-md p-5 sm:p-10 mb-10 sm:mb-14">
+        <span className="block text-xs font-medium uppercase tracking-[0.14em] text-[var(--text-muted)] mb-3">
+          Department archive
         </span>
-        
-        <h2 className="text-3xl font-serif font-extrabold text-[#111111] mb-6 leading-tight tracking-tight">
-          Department of Computer Engineering <span className="text-amber-500 italic font-normal font-sans text-2xl ml-1">(BCT)</span>
+
+        <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[var(--text-primary)] leading-tight tracking-tight mb-5">
+          Department of Computer Engineering{" "}
+          <span className="text-[var(--accent-ink)] font-normal italic">(BCT)</span>
         </h2>
-        
-        <p className="text-sm font-serif leading-relaxed text-neutral-700 mb-8 max-w-4xl">
-          Pulchowk Campus, the central engineering hub of Tribhuvan University, hosts the premier Computer Engineering program in Nepal. The BCT department brings together the country's most talented problem solvers, theoreticians, and tech developers.
+
+        <p className="text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed max-w-3xl mb-8">
+          Pulchowk Campus, the central engineering hub of Tribhuvan University, hosts the Bachelor of Computer Engineering program. This portal serves as our batch record—bringing student work, coursework timelines, and campus milestones into one organized space.
         </p>
-        
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 border-t border-dashed border-neutral-200 pt-6">
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-10 border-t border-[var(--border-hairline)] pt-6">
           <div>
-            <span className="block text-[9px] font-bold uppercase tracking-widest text-neutral-400 mb-1.5">
-              // CURRICULAR CONTEXT
-            </span>
-            <p className="text-xs font-serif leading-relaxed text-neutral-600">
-              Evolving from core computing disciplines, our batch works extensively on artificial intelligence, hardware integrations, modern distributed architectures, and scalable web frameworks.
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)] mb-2">
+              Focus areas
+            </h3>
+            <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+              Alongside core computer science theory and systems engineering, students in the batch build across embedded hardware, machine learning, distributed backends, and interactive web applications.
             </p>
           </div>
           <div>
-            <span className="block text-[9px] font-bold uppercase tracking-widest text-neutral-400 mb-1.5">
-              // THE PORTAL NETWORK
-            </span>
-            <p className="text-xs font-serif leading-relaxed text-neutral-600">
-              This portal acts as a permanent, live yearbook. Projects are mapped directly to student profiles, allowing ongoing peer discovery, feedback, and collaboration.
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)] mb-2">
+              Living yearbook
+            </h3>
+            <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+              Every project listed below is linked directly to its author and collaborators, making it straightforward to explore how work across the class has evolved semester by semester.
             </p>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Project Timeline Title Header */}
-      <div className="border-b-2 border-[#111111] pb-2 mb-12 flex justify-between items-end">
-        <div className="flex items-center gap-3">
-          <div className="h-2.5 w-2.5 bg-amber-500 rounded-full" />
-          <h3 className="text-xs uppercase font-black tracking-[0.25em] text-[#111111]">
-            Chronological Build Tree
+      {/* Project Timeline Header */}
+      <div className="border-b border-[var(--border-hairline)] pb-3 mb-10 flex flex-wrap justify-between items-end gap-3">
+        <div>
+          <span className="block text-xs font-medium uppercase tracking-[0.14em] text-[var(--text-muted)] mb-1">
+            Batch log
+          </span>
+          <h3 className="font-serif text-2xl font-semibold text-[var(--text-primary)]">
+            Chronological project timeline
           </h3>
         </div>
-        <span className="text-[10px] bg-neutral-100 px-2 py-0.5 border border-neutral-200 text-neutral-500 font-bold uppercase tracking-wider">
-          {projects.length} Nodes Indexed
+        <span className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
+          {projects.length} {projects.length === 1 ? "project" : "projects"} logged
         </span>
       </div>
 
-      {/* Chronology Tree / Timeline View */}
+      {/* Timeline */}
       {loading ? (
-        <div className="py-16 text-center text-xs uppercase tracking-[0.2em] text-neutral-400 animate-pulse">
-          [-] Accessing core database registers...
+        <div className="py-16 text-center text-sm text-[var(--text-muted)]">
+          Loading project timeline...
         </div>
       ) : projects.length === 0 ? (
-        <div className="py-12 border-2 border-dashed border-neutral-200 text-center font-serif text-neutral-400 italic bg-[#FBFBFB]">
-          No active deployment manifests logged inside registry node.
+        <div className="py-14 border border-dashed border-[var(--border-hairline)] rounded-md text-center text-sm text-[var(--text-muted)] bg-[var(--bg-surface)]">
+          No projects have been submitted yet.
         </div>
       ) : (
-        <div className="relative border-l-2 border-[#111111] pl-6 ml-2 space-y-6">
+        <div className="relative border-l border-[var(--border-hairline)] pl-5 sm:pl-8 ml-1.5 sm:ml-2 space-y-6">
           {projects.map((project) => {
             const isDeepDiveMode = project.displayMode === "deep-dive";
             const isExpanded = !!expandedLogs[project.id];
-            
-            const associatedCollaborators = project.collaborators
-              ?.map((uid) => profilesMap[uid])
-              .filter(Boolean) || [];
+            const sourceUrl = project.githubUrl || project.githubLink;
+            const ownerProfile = profilesMap[project.ownerUid];
+
+            const associatedCollaborators =
+              project.collaborators
+                ?.map((uid) => profilesMap[uid])
+                .filter(Boolean) || [];
 
             return (
-              <div key={project.id} className="relative group transition-all duration-200">
-                
-                {/* Minimalist Tech Timeline Marker Dot */}
-                <div className={`absolute -left-[32px] top-4.5 w-3 h-3 border-2 transition-all duration-300 ${
-                  isDeepDiveMode 
-                    ? "border-amber-500 bg-[#111111] rotate-45 scale-110 group-hover:bg-amber-500" 
-                    : "border-[#111111] bg-white group-hover:bg-[#111111] group-hover:scale-125"
-                }`} />
-                
-                {/* Compact Project Grid Node */}
-                <div className={`border bg-white p-5 transition-all duration-300 rounded-[2px] ${
-                  isDeepDiveMode 
-                    ? "border-[#111111] shadow-[2px_2px_0px_0px_rgba(245,158,11,0.2)]" 
-                    : "border-neutral-200 hover:border-neutral-800 hover:shadow-[2px_2px_0px_0px_rgba(17,17,17,1)]"
-                }`}>
-                  
-                  {/* Card Header System */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-100 pb-2 mb-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-sm font-bold text-neutral-900 tracking-tight uppercase hover:text-amber-600 transition-colors cursor-pointer">
+              <div key={project.id} className="relative group min-w-0">
+                <div
+                  className={`absolute -left-[25px] sm:-left-[37px] top-6 w-2.5 h-2.5 rounded-full border-2 transition-colors ${
+                    isDeepDiveMode
+                      ? "border-[var(--accent)] bg-[var(--accent)]"
+                      : "border-[var(--text-primary)] bg-[var(--bg-canvas)] group-hover:bg-[var(--text-primary)]"
+                  }`}
+                />
+
+                <div className="border border-[var(--border-hairline)] hover:border-[var(--text-primary)] bg-[var(--bg-surface)] rounded-md p-4 sm:p-6 transition-colors">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[var(--border-soft)] mb-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProject(project)}
+                        className="font-serif text-lg font-semibold text-[var(--text-primary)] hover:underline decoration-[var(--accent)] underline-offset-4 text-left"
+                      >
                         {project.title}
-                      </h4>
+                      </button>
                       {isDeepDiveMode && (
-                        <span className="text-[8px] font-sans bg-amber-50 text-amber-800 border border-amber-200/80 px-1 py-0.5 font-bold uppercase tracking-wider rounded-[1px]">
-                          DEEP_DIVE_CORE
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)]">
+                          <Layers className="w-3 h-3 text-[var(--accent)]" />
+                          Deep dive
                         </span>
                       )}
                     </div>
-                    
-                    <div className="flex items-center gap-1.5 text-[10px] text-neutral-400 font-bold tracking-wider">
-                      <Calendar className="w-3 h-3 text-neutral-400" />
+
+                    <div className="flex items-center gap-1.5 text-xs font-mono text-[var(--text-muted)] tabular-nums">
+                      <Calendar className="w-3.5 h-3.5" />
                       <span>{project.date}</span>
                     </div>
                   </div>
 
-                  {/* Description Box with Smart Adaptive See-More Reveal Grid */}
-                  <div className="text-xs font-serif text-neutral-600 leading-relaxed max-w-4xl mb-3">
-                    <div className={isExpanded ? "" : "line-clamp-2"}>
-                      {project.description}
-                    </div>
-                    
-                    {/* Expand Trigger Button */}
+                  <div className="mb-4">
+                    {isExpanded ? (
+                      <MarkdownContent content={project.description || ""} />
+                    ) : (
+                      <p className="text-sm text-[var(--text-secondary)] leading-relaxed line-clamp-2">
+                        {stripMarkdownSyntax(project.description || "")}
+                      </p>
+                    )}
+
                     {project.description && project.description.length > 120 && (
-                      <button 
+                      <button
+                        type="button"
                         onClick={() => toggleLog(project.id)}
-                        className="mt-1.5 inline-flex items-center gap-1 font-sans text-[9px] font-black uppercase tracking-wider text-amber-600 hover:text-amber-700 transition-colors"
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-[var(--text-primary)] hover:text-[var(--accent-ink)] transition-colors"
                       >
                         {isExpanded ? (
-                          <>[- MINIMIZE FILE LOG] <ChevronUp className="w-3 h-3" /></>
+                          <>
+                            <span>Show less</span>
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </>
                         ) : (
-                          <>[+ READ ARCHIVE LOG] <ChevronDown className="w-3 h-3" /></>
+                          <>
+                            <span>Expand notes</span>
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </>
                         )}
                       </button>
                     )}
                   </div>
 
-                  {/* COLLABORATOR AVATAR HUD CHIPS */}
                   {associatedCollaborators.length > 0 && (
-                    <div className="mb-4 flex flex-wrap items-center gap-1.5 bg-neutral-50 border border-neutral-200/40 px-2 py-1.5 rounded-[1px] max-w-fit">
-                      <span className="text-[8px] font-bold text-neutral-400 uppercase tracking-widest mr-1 flex items-center gap-1">
-                        CO-AUTHORS:
-                      </span>
-                      <div className="flex flex-wrap gap-1">
-                        {associatedCollaborators.map((member) => (
-                          <div key={member.uid} className="inline-flex items-center gap-1 bg-white border border-neutral-200/80 px-1.5 py-0.5 shadow-[1px_1px_0px_rgba(0,0,0,0.05)] text-[9px] font-medium text-neutral-700">
-                            <img 
-                              src={member.photoURL || `https://api.dicebear.com/7.x/identicon/svg?seed=${member.uid}`} 
-                              alt="" 
-                              className="w-3.5 h-3.5 border border-neutral-200 rounded-full object-cover"
-                            />
-                            <span className="font-sans text-[10px] font-semibold text-neutral-800">{member.name}</span>
-                          </div>
-                        ))}
-                      </div>
+                    <div className="mb-4 flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-[var(--text-muted)]">Contributors:</span>
+                      {associatedCollaborators.map((member) => (
+                        <div
+                          key={member.uid}
+                          className="inline-flex items-center gap-1.5 bg-[var(--bg-canvas)] border border-[var(--border-hairline)] px-2 py-0.5 rounded text-xs text-[var(--text-primary)]"
+                        >
+                          <img
+                            src={
+                              member.photoURL ||
+                              `https://api.dicebear.com/7.x/identicon/svg?seed=${member.uid}`
+                            }
+                            alt={member.name}
+                            referrerPolicy="no-referrer"
+                            className="w-4 h-4 rounded-sm object-cover"
+                          />
+                          <span className="font-medium">{member.name}</span>
+                        </div>
+                      ))}
                     </div>
                   )}
 
-                  {/* Feature Lists Render Grid Block */}
-                  {isDeepDiveMode && project.keyFeatures && project.keyFeatures.length > 0 && isExpanded && (
-                    <div className="mb-4 border-l-2 border-amber-500 bg-neutral-50/50 p-3 text-[11px] text-neutral-700 font-mono">
-                      <span className="block text-[8px] font-bold text-neutral-400 uppercase tracking-widest mb-1.5 flex items-center gap-1">
-                        <FileCode className="w-3 h-3 text-amber-500" /> DEPLOYMENT SPECIFICATION LABELS:
-                      </span>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
-                        {project.keyFeatures.map((feat: string, i: number) => (
-                          <div key={i} className="flex items-center gap-1.5 text-neutral-600">
-                            <span className="text-amber-500 font-bold">&gt;_</span> {feat}
-                          </div>
-                        ))}
+                  {isDeepDiveMode &&
+                    project.keyFeatures &&
+                    project.keyFeatures.length > 0 &&
+                    isExpanded && (
+                      <div className="mb-4 bg-[var(--bg-canvas)] border border-[var(--border-hairline)] rounded-md p-4">
+                        <span className="block text-xs font-semibold text-[var(--text-muted)] mb-2">
+                          Key highlights
+                        </span>
+                        <ul className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1.5 text-xs text-[var(--text-secondary)]">
+                          {project.keyFeatures.map((feat: string, i: number) => (
+                            <li key={i} className="flex items-start gap-2">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] mt-1.5 shrink-0" />
+                              <span>{feat}</span>
+                            </li>
+                          ))}
+                        </ul>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {/* Card System Footer Core Meta Map */}
-                  <div className="flex flex-wrap items-center justify-between gap-4 border-t border-dashed border-neutral-100 pt-3 mt-1">
-                    <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider">
-                      <span className="text-neutral-400">NODE_OWNER:</span>
-                      <span className="text-neutral-800 bg-neutral-100 px-1.5 py-0.5 border border-neutral-200/60 rounded-[1px]">{project.ownerName}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-soft)] pt-3 text-xs">
+                    <div className="flex items-center gap-2">
+                      <img
+                        src={
+                          ownerProfile?.photoURL ||
+                          `https://api.dicebear.com/7.x/identicon/svg?seed=${project.ownerUid || project.ownerName}`
+                        }
+                        alt={project.ownerName}
+                        referrerPolicy="no-referrer"
+                        className="w-5 h-5 rounded-sm border border-[var(--border-hairline)] object-cover"
+                      />
+                      <span className="font-medium text-[var(--text-primary)]">{project.ownerName}</span>
                     </div>
 
-                    <div className="flex items-center gap-4">
-                      {project.githubUrl && (
-                        <a href={project.githubUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[9px] font-bold text-neutral-500 hover:text-black uppercase tracking-wider transition-colors">
-                          <Github className="w-3 h-3" /> SRC_CODE
+                    <div className="flex flex-wrap items-center gap-4">
+                      {sourceUrl && (
+                        <a
+                          href={sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                        >
+                          <Github className="w-3.5 h-3.5" />
+                          <span>Source</span>
                         </a>
                       )}
                       {project.liveUrl && (
-                        <a href={project.liveUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[9px] font-bold text-neutral-500 hover:text-black uppercase tracking-wider transition-colors">
-                          <ExternalLink className="w-3 h-3" /> LIVE_DOM
+                        <a
+                          href={project.liveUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <span>Demo</span>
                         </a>
                       )}
-
-                      {project.tags && project.tags.length > 0 && (
-                        <div className="flex flex-wrap gap-1 border-l border-neutral-100 pl-4">
-                          {project.tags.map((tag) => (
-                            <span
-                              key={tag}
-                              className="inline-flex items-center px-1.5 py-0.5 bg-neutral-50 text-[9px] font-bold uppercase tracking-wide text-neutral-500 border border-neutral-200/70"
-                            >
-                              #{tag}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProject(project)}
+                        className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)] hover:text-[var(--accent-ink)] transition-colors"
+                      >
+                        <span>Details</span>
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-
                 </div>
               </div>
             );
@@ -255,6 +284,13 @@ export default function AboutView() {
         </div>
       )}
 
+      {selectedProject && (
+        <ProjectDetailModal
+          project={selectedProject}
+          profilesMap={profilesMap}
+          onClose={() => setSelectedProject(null)}
+        />
+      )}
     </div>
   );
 }

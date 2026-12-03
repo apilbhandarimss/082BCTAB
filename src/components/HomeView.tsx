@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Calendar, ArrowRight, Camera, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "../lib/firebase";
 
@@ -9,17 +9,24 @@ interface HomeViewProps {
   onOpenAuth: () => void;
 }
 
-// 🔥 VITE MAGIC: Automatically reads every file inside your root 'pics' folder at build time
 const imagesGlob = import.meta.glob("/pics/*.{png,jpg,jpeg,webp}", { eager: true });
 const SLIDESHOW_IMAGES = Object.values(imagesGlob).map((mod: any) => mod.default || mod);
 
-export default function HomeView({ onNavigate, isAuthenticated, onOpenAuth }: HomeViewProps) {
+export default function HomeView({ onNavigate, isAuthenticated }: HomeViewProps) {
   const [stats, setStats] = useState({ students: 0, projects: 0, events: 0 });
   const [currentSlideIdx, setCurrentSlideIdx] = useState<number>(0);
   const [isFading, setIsFading] = useState<boolean>(false);
+  const [tilt, setTilt] = useState<{ rx: number; ry: number; gx: number; gy: number }>({
+    rx: 0,
+    ry: 0,
+    gx: 50,
+    gy: 50,
+  });
+  const [isHoveringCard, setIsHoveringCard] = useState<boolean>(false);
+  const [isHoveringStack, setIsHoveringStack] = useState<boolean>(false);
+  const touchStartXRef = React.useRef<number | null>(null);
 
-  // Fallback if the folder scan comes up completely empty
-  const activeImages = SLIDESHOW_IMAGES.length > 0 ? SLIDESHOW_IMAGES : ["pp.jpg"];
+  const activeImages = SLIDESHOW_IMAGES.length > 0 ? SLIDESHOW_IMAGES : [];
 
   useEffect(() => {
     async function fetchStats() {
@@ -43,7 +50,7 @@ export default function HomeView({ onNavigate, isAuthenticated, onOpenAuth }: Ho
     if (activeImages.length <= 1) return;
     const rotationInterval = setInterval(() => {
       triggerSlideTransition((prev) => (prev + 1) % activeImages.length);
-    }, 6000);
+    }, 6500);
     return () => clearInterval(rotationInterval);
   }, [activeImages.length]);
 
@@ -52,173 +59,347 @@ export default function HomeView({ onNavigate, isAuthenticated, onOpenAuth }: Ho
     setTimeout(() => {
       setCurrentSlideIdx(nextIndexValue);
       setIsFading(false);
-    }, 250);
+    }, 180);
   };
 
   const handleManualPrev = () => {
-    if (isFading) return;
+    if (isFading || activeImages.length <= 1) return;
     triggerSlideTransition((prev) => (prev - 1 + activeImages.length) % activeImages.length);
   };
 
   const handleManualNext = () => {
-    if (isFading) return;
+    if (isFading || activeImages.length <= 1) return;
     triggerSlideTransition((prev) => (prev + 1) % activeImages.length);
   };
 
-  const handleNavigate = (tab: string) => {
-    onNavigate(tab);
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse") return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / rect.width;
+    const ny = (e.clientY - rect.top) / rect.height;
+    setTilt({
+      rx: Number((-(ny - 0.5) * 9).toFixed(2)),
+      ry: Number(((nx - 0.5) * 9).toFixed(2)),
+      gx: Number((nx * 100).toFixed(1)),
+      gy: Number((ny * 100).toFixed(1)),
+    });
   };
 
+  const handlePointerLeave = () => {
+    setIsHoveringCard(false);
+    setTilt({ rx: 0, ry: 0, gx: 50, gy: 50 });
+  };
+
+  const directorySections = [
+    {
+      num: "01",
+      tab: "profiles",
+      title: "Student Directory",
+      description: "Browse classmates, skills, and personal HTML/CSS pages.",
+    },
+    {
+      num: "02",
+      tab: "explore",
+      title: "Project Showcase",
+      description: "Explore ranked builds, write-ups, and source links.",
+    },
+    {
+      num: "03",
+      tab: "events",
+      title: "Class Events",
+      description: "Upcoming exams, exhibitions, workshops, and photo logs.",
+    },
+  ];
+
   return (
-    <div className="max-w-7xl mx-auto py-12 px-6 font-serif text-[#111111] animate-fade-in selection:bg-amber-100">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 border-b border-[#E5E5E5] pb-12">
-        
-        {/* Left Hero Core Content */}
-        <div className="lg:col-span-7 flex flex-col justify-between pr-0 lg:border-r lg:border-[#E5E5E5] lg:pr-12">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-14 text-[var(--text-primary)] animate-view-enter">
+      {/* Hero Split */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-10 lg:gap-12 items-stretch pb-10 sm:pb-14 border-b border-[var(--border-hairline)]">
+        {/* Left Column: Editorial Intro & Directory Links */}
+        <div className="lg:col-span-7 flex flex-col justify-between">
           <div>
-            <span className="block font-sans text-[10px] font-bold uppercase tracking-[0.2em] text-[#8A8A8A] mb-4">
-              Tribhuvan University • Institute of Engineering
-            </span>
-            <h1 className="text-[70px] sm:text-[90px] md:text-[105px] leading-[0.85] font-black tracking-tighter mb-8 italic">
-              The <br/>Batch <br/><span className="bg-[#F4C430] px-4 not-italic text-[#111111] relative inline-block shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">082.</span>
+            <p className="text-xs font-medium text-[var(--text-muted)] tracking-wide mb-4">
+              Tribhuvan University · Institute of Engineering · Pulchowk Campus
+            </p>
+            <h1 className="font-serif text-4xl sm:text-5xl lg:text-[3.75rem] font-semibold tracking-tight leading-[1.08] text-[var(--text-primary)] mb-6">
+              Computer Engineering,{" "}
+              <span className="italic font-medium relative inline-block">
+                Batch 082.
+                <span
+                  aria-hidden="true"
+                  className="block h-[3px] w-full bg-[var(--accent)] mt-1"
+                />
+              </span>
             </h1>
-            <p className="text-xl sm:text-2xl leading-tight text-[#111111] max-w-lg mb-8 font-serif">
-              Department of Computer Engineering, Pulchowk Campus. A collective of computer engineers building next-generation architectures, frameworks, and peer networks.
+            <p className="text-base sm:text-lg text-[var(--text-secondary)] leading-relaxed max-w-xl mb-10">
+              A shared digital home for BCT AB students at Pulchowk Campus—built to document class projects, share personal websites, archive events, and collaborate across the semester.
             </p>
           </div>
 
-          <div className="space-y-4 border-t border-[#111111] pt-8 mt-4">
-            <div className="flex justify-between items-end border-b border-dashed border-neutral-200 pb-1.5 mb-2">
-              <h2 className="font-sans text-[9px] font-black uppercase tracking-[0.25em] text-[#111111]">
-                Directory Core Sub-Indexes
+          <div className="pt-8 border-t border-[var(--border-hairline)]">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="font-sans text-xs font-semibold tracking-wide text-[var(--text-muted)]">
+                Explore the Portal
               </h2>
-              <span className="text-[9px] font-mono font-bold text-neutral-400">// AUTHORIZED_NODES</span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div onClick={() => handleNavigate("profiles")} className="group cursor-pointer border border-[#E5E5E5] p-4 bg-white hover:border-[#111111] hover:shadow-[3px_3px_0px_0px_rgba(17,17,17,1)] transition-all rounded-[1px]">
-                <div className="flex justify-between items-center mb-1.5">
-                  <span className="font-sans text-[9px] font-bold border border-black px-1 text-neutral-800">01</span>
-                  <ArrowRight className="w-3 h-3 text-neutral-300 group-hover:text-amber-500 group-hover:translate-x-0.5 transition-all" />
-                </div>
-                <h4 className="text-xs font-bold uppercase tracking-tight text-neutral-900 group-hover:underline">The Clan Profiles</h4>
-              </div>
-
-              <div onClick={() => handleNavigate("explore")} className="group cursor-pointer border border-[#E5E5E5] p-4 bg-white hover:border-[#111111] hover:shadow-[3px_3px_0px_0px_rgba(17,17,17,1)] transition-all rounded-[1px]">
-                <div className="flex justify-between items-center mb-1.5">
-                  <span className="font-sans text-[9px] font-bold border border-black px-1 text-neutral-800">02</span>
-                  <ArrowRight className="w-3 h-3 text-neutral-300 group-hover:text-amber-500 group-hover:translate-x-0.5 transition-all" />
-                </div>
-                <h4 className="text-xs font-bold uppercase tracking-tight text-neutral-900 group-hover:underline">Build Matrix</h4>
-              </div>
-
-              <div onClick={() => handleNavigate("events")} className="group cursor-pointer border border-[#E5E5E5] p-4 bg-white hover:border-[#111111] hover:shadow-[3px_3px_0px_0px_rgba(17,17,17,1)] transition-all rounded-[1px]">
-                <div className="flex justify-between items-center mb-1.5">
-                  <span className="font-sans text-[9px] font-bold border border-black px-1 text-neutral-800">03</span>
-                  <ArrowRight className="w-3 h-3 text-neutral-300 group-hover:text-amber-500 group-hover:translate-x-0.5 transition-all" />
-                </div>
-                <h4 className="text-xs font-bold uppercase tracking-tight text-neutral-900 group-hover:underline">Milestones</h4>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Section - AUTOMATIC SLIDESHOW MATRIX PANEL */}
-        <div className="lg:col-span-5 flex flex-col justify-between gap-6">
-          <div className="relative group/cover border border-[#111111] bg-neutral-50 p-3 shadow-[6px_6px_0px_0px_rgba(17,17,17,1)] transition-transform duration-300">
-            
-            <div className="flex justify-between items-center border-b border-[#111111] pb-2 mb-3">
-              <div className="flex items-center gap-1.5 text-[9px] font-sans font-bold uppercase tracking-widest text-neutral-500">
-                <Camera className="w-3.5 h-3.5 text-amber-500" /> // AUTOMATED_FOLDER_GALLERY
-              </div>
-              <span className="text-[8px] font-mono bg-neutral-900 text-white px-1 py-0.5 tracking-tight font-semibold rounded-[1px]">
-                NODE: {currentSlideIdx + 1} / {activeImages.length}
+              <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                BCT · 2082 B.S.
               </span>
             </div>
 
-            <div className="relative w-full h-[320px] md:h-[380px] bg-neutral-950 border border-neutral-900 overflow-hidden grayscale group-hover/cover:grayscale-0 transition-all duration-500 shadow-inner">
-              <img 
-                src={activeImages[currentSlideIdx]} 
-                alt="Dynamic Registry File" 
-                className={`w-full h-full object-cover transform scale-100 group-hover/cover:scale-[1.02] transition-all duration-300 ${
-                  isFading ? "opacity-30 scale-[0.99]" : "opacity-100"
-                }`}
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent pointer-events-none opacity-80" />
-
-              {activeImages.length > 1 && (
-                <div className="absolute inset-x-0 bottom-4 px-4 flex justify-between items-center z-10 opacity-0 group-hover/cover:opacity-100 transition-opacity duration-200">
-                  <button onClick={handleManualPrev} className="p-1 border border-white/40 bg-black/60 text-white hover:bg-black hover:border-white transition-all rounded-[1px]">
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button onClick={handleManualNext} className="p-1 border border-white/40 bg-black/60 text-white hover:bg-black hover:border-white transition-all rounded-[1px]">
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-3 bg-white border border-[#111111] p-2.5 font-mono text-[10px] text-neutral-700 relative">
-              <div className="absolute top-0.5 right-1.5 text-neutral-300 font-bold text-xs select-none">■</div>
-              <p className="font-bold text-neutral-900 uppercase tracking-tight">// ACTIVE RESOURCE LINK:</p>
-              <p className="font-serif italic text-neutral-600 leading-tight mt-0.5 truncate">
-                "{activeImages[currentSlideIdx]}" parsed and mounted to dashboard.
-              </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {directorySections.map((item) => (
+                <button
+                  key={item.tab}
+                  type="button"
+                  onClick={() => onNavigate(item.tab)}
+                  className="group text-left p-4 bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--text-primary)] rounded-md transition-all duration-150 hover:-translate-y-0.5 flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="flex items-center justify-between mb-2.5">
+                      <span className="font-mono text-xs font-medium text-[var(--text-muted)] tabular-nums">
+                        {item.num}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[var(--text-primary)] group-hover:translate-x-0.5 transition-all duration-150" />
+                    </div>
+                    <h3 className="font-sans text-sm font-semibold text-[var(--text-primary)] mb-1">
+                      {item.title}
+                    </h3>
+                    <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                      {item.description}
+                    </p>
+                  </div>
+                </button>
+              ))}
             </div>
           </div>
+        </div>
 
-          <div className="grid grid-cols-2 gap-4 border-t border-dashed border-neutral-200 pt-4 font-mono text-xs">
-            <div className="bg-neutral-50 border border-neutral-200 p-3 rounded-[1px]">
-              <span className="block text-[8px] text-neutral-400 font-bold uppercase tracking-wider mb-1">FEATURED SPEC</span>
-              <h5 className="font-bold uppercase tracking-tight text-neutral-900 leading-none">Engineers</h5>
-              <p className="text-[10px] font-serif text-neutral-500 mt-1 leading-tight">Coordinated nerds.</p>
-            </div>
-            <div className="bg-neutral-50 border border-neutral-200 p-3 rounded-[1px]">
-              <span className="block text-[8px] text-neutral-400 font-bold uppercase tracking-wider mb-1">NODE REGISTRY</span>
-              <div className="flex items-baseline gap-1.5 mt-0.5">
-                <span className="text-xl font-black text-neutral-950 leading-none tracking-tighter">{stats.students || 48}</span>
-                <span className="text-[10px] text-neutral-500 font-serif italic">verified nodes</span>
+        {/* Right Column: Multi-plane 3D Layered Campus Photo Diorama */}
+        <div className="lg:col-span-5 flex flex-col justify-between">
+          <div
+            className="relative h-full min-h-0 sm:min-h-[360px] flex flex-col justify-center"
+            style={{ perspective: "1100px" }}
+            onPointerEnter={() => setIsHoveringCard(true)}
+            onPointerMove={handlePointerMove}
+            onPointerLeave={handlePointerLeave}
+            onTouchStart={(e) => {
+              touchStartXRef.current = e.touches[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(e) => {
+              if (touchStartXRef.current === null) return;
+              const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
+              const delta = endX - touchStartXRef.current;
+              touchStartXRef.current = null;
+              if (Math.abs(delta) > 40) {
+                if (delta < 0) handleManualNext();
+                else handleManualPrev();
+              }
+            }}
+          >
+            {/* Plane 1: Blueprint grid backplate */}
+            <div
+              aria-hidden="true"
+              className="hidden sm:block absolute inset-2 translate-x-3.5 translate-y-3.5 rounded-lg border border-[var(--border-hairline)] bg-engineering-grid bg-[var(--bg-subtle)] transition-transform duration-200 ease-out"
+              style={{
+                transform: `rotateX(${tilt.rx * 0.45}deg) rotateY(${tilt.ry * 0.45}deg) translateZ(-28px)`,
+              }}
+            />
+
+            {/* Plane 2: Brass intermediate framing plate */}
+            <div
+              aria-hidden="true"
+              className="hidden sm:block absolute inset-1.5 translate-x-1.5 translate-y-1.5 rounded-lg border border-[var(--accent)]/45 bg-[var(--bg-accent-soft)]/50 transition-transform duration-200 ease-out"
+              style={{
+                transform: `rotateX(${tilt.rx * 0.72}deg) rotateY(${tilt.ry * 0.72}deg) translateZ(-12px)`,
+              }}
+            />
+
+            {/* Plane 3: Primary Photo Plate */}
+            <div
+              className="relative bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg p-3 shadow-[var(--card-shadow)] transition-transform duration-200 ease-out"
+              style={{
+                transform: `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+                transformStyle: "preserve-3d",
+              }}
+            >
+              {/* Subtle specular sheen tracking pointer */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 rounded-lg transition-opacity duration-200"
+                style={{
+                  opacity: isHoveringCard ? 1 : 0,
+                  background: `radial-gradient(circle at ${tilt.gx}% ${tilt.gy}%, rgba(255,255,255,0.12), transparent 55%)`,
+                }}
+              />
+
+              <div
+                className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-[var(--border-hairline)]"
+                style={{ transform: "translateZ(10px)" }}
+              >
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  Campus Gallery
+                </span>
+                <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                  {activeImages.length > 0
+                    ? `${String(currentSlideIdx + 1).padStart(2, "0")} / ${String(activeImages.length).padStart(2, "0")}`
+                    : "00 / 00"}
+                </span>
+              </div>
+
+              <div className="relative w-full h-[240px] sm:h-[340px] lg:h-[360px] bg-[#141413] rounded-[4px] overflow-hidden">
+                {activeImages.length > 0 ? (
+                  <img
+                    src={activeImages[currentSlideIdx]}
+                    alt={`Pulchowk Campus BCT 082 photo ${currentSlideIdx + 1}`}
+                    className={`w-full h-full object-cover transition-opacity duration-200 ${
+                      isFading ? "opacity-40" : "opacity-100"
+                    }`}
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center bg-engineering-grid bg-[var(--bg-subtle)] text-xs text-[var(--text-muted)]">
+                    Campus photography archive
+                  </div>
+                )}
+
+                <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/30 to-transparent pointer-events-none" />
+
+                {activeImages.length > 1 && (
+                  <div
+                    className={`absolute inset-x-3 bottom-3 flex items-center justify-between transition-opacity duration-150 ${
+                      isHoveringCard ? "opacity-100" : "opacity-95 sm:opacity-80"
+                    }`}
+                    style={{ transform: "translateZ(18px)" }}
+                  >
+                    <span className="text-[11px] font-medium text-white/95">
+                      Pulchowk Campus · BCT AB
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleManualPrev}
+                        aria-label="Previous campus photo"
+                        className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center p-1.5 rounded bg-black/60 hover:bg-black/85 text-white border border-white/25 transition-colors"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleManualNext}
+                        aria-label="Next campus photo"
+                        className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center p-1.5 rounded bg-black/60 hover:bg-black/85 text-white border border-white/25 transition-colors"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
         </div>
+      </section>
 
-      </div>
-
-      {/* Vital Statistics Footer Row */}
-      <div className="py-10 border-b border-[#E5E5E5] grid grid-cols-3 gap-6 text-center">
-        <div>
-          <span className="block font-sans text-[10px] font-bold uppercase tracking-[0.2em] text-[#8A8A8A] mb-1">Registered Members</span>
-          <div className="text-4xl font-sans font-extrabold text-[#111111]">{stats.students || "—"}</div>
-        </div>
-        <div className="border-x border-[#E5E5E5]">
-          <span className="block font-sans text-[10px] font-bold uppercase tracking-[0.2em] text-[#8A8A8A] mb-1">Projects Indexed</span>
-          <div className="text-4xl font-sans font-extrabold text-[#111111]">{stats.projects || "—"}</div>
-        </div>
-        <div className="none sm:block">
-          <span className="block font-sans text-[10px] font-bold uppercase tracking-[0.2em] text-[#8A8A8A] mb-1">Logged Events</span>
-          <div className="text-4xl font-sans font-extrabold text-[#111111]">{stats.events || "—"}</div>
-        </div>
-      </div>
-
-      {/* Mission Statement Block */}
-      <div className="py-12 flex flex-col md:flex-row items-start justify-between gap-8">
-        <div className="max-w-xl">
-          <h4 className="text-xs font-sans font-bold uppercase tracking-[0.2em] text-[#111111] mb-3">Core Philosophy & Mission</h4>
-          <p className="text-lg font-serif italic text-[#111111]/90 leading-relaxed">
-            To build a digital space where Pulchowk students can collaborate without the chaos, share ideas freely, organise events, review each other's work, and have conversations that go beyond assignments. Whether you're looking for teammates, advice, friends, or just someone to remind you that the deadline is tomorrow, this is where the class comes together.
-          </p>
-        </div>
-        <div className="bg-[#F4C430] text-[#111111] p-6 border border-[#111111] self-stretch flex flex-col justify-between md:w-64 shadow-[4px_4px_0px_0px_rgba(17,17,17,1)] relative overflow-hidden">
-          <div className="absolute -bottom-4 -right-4 text-neutral-900/10 font-black text-6xl select-none font-mono">BCT</div>
-          <span className="font-sans text-[9px] font-bold uppercase tracking-widest block mb-4">Secured Base Node</span>
-          <div>
-            <span className="font-sans text-xs font-black uppercase tracking-wider block">PCAMPUS BCT DEPT</span>
-            <span className="text-[10px] font-sans text-[#111111]/70 block mt-1">ESTABLISHED 2026</span>
+      {/* Metrics Strip */}
+      <section className="py-8 sm:py-10 border-b border-[var(--border-hairline)] grid grid-cols-3 gap-3 sm:gap-0">
+        <div className="pr-2 sm:pr-6">
+          <div className="font-serif text-2xl sm:text-4xl font-semibold text-[var(--text-primary)] tabular-nums mb-1">
+            {stats.students > 0 ? stats.students : "—"}
+          </div>
+          <div className="text-[11px] sm:text-xs font-medium text-[var(--text-muted)] leading-snug">
+            Registered Classmates
           </div>
         </div>
-      </div>
+        <div className="px-3 sm:px-8 border-x border-[var(--border-hairline)]">
+          <div className="font-serif text-2xl sm:text-4xl font-semibold text-[var(--text-primary)] tabular-nums mb-1">
+            {stats.projects > 0 ? stats.projects : "—"}
+          </div>
+          <div className="text-[11px] sm:text-xs font-medium text-[var(--text-muted)] leading-snug">
+            Projects Published
+          </div>
+        </div>
+        <div className="pl-2 sm:pl-8">
+          <div className="font-serif text-2xl sm:text-4xl font-semibold text-[var(--text-primary)] tabular-nums mb-1">
+            {stats.events > 0 ? stats.events : "—"}
+          </div>
+          <div className="text-[11px] sm:text-xs font-medium text-[var(--text-muted)] leading-snug">
+            Events & Milestones
+          </div>
+        </div>
+      </section>
 
+      {/* Editorial Note & Interactive Isometric Layered Stack */}
+      <section className="pt-10 sm:pt-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div className="lg:col-span-8">
+          <h2 className="font-sans text-xs font-semibold tracking-wide text-[var(--text-muted)] mb-3">
+            About This Portal
+          </h2>
+          <p className="font-serif text-xl sm:text-2xl text-[var(--text-primary)] leading-relaxed">
+            Built so our class has one reliable place to share work, organize academic milestones, read each other's code, and keep conversations going beyond the lecture hall.
+          </p>
+        </div>
+
+        <div
+          onPointerEnter={() => setIsHoveringStack(true)}
+          onPointerLeave={() => setIsHoveringStack(false)}
+          onClick={() => setIsHoveringStack((v) => !v)}
+          className="lg:col-span-4 bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--text-primary)] rounded-lg p-5 sm:p-6 flex items-center justify-between gap-4 sm:gap-5 transition-colors cursor-pointer sm:cursor-default"
+        >
+          <div>
+            <p className="font-mono text-[11px] text-[var(--text-muted)] mb-1">
+              IOE · Pulchowk
+            </p>
+            <h3 className="font-serif text-lg font-semibold text-[var(--text-primary)] leading-snug">
+              Dept. of Electronics & Computer Engineering
+            </h3>
+            <p className="text-xs text-[var(--text-muted)] mt-1.5">
+              Bachelor in Computer Engineering · 082
+            </p>
+          </div>
+
+          {/* Exploded Isometric Architecture Stack (CSS 3D engineering motif) */}
+          <div
+            aria-hidden="true"
+            className="relative w-20 h-24 shrink-0 flex items-center justify-center"
+            style={{ perspective: "460px" }}
+          >
+            <div
+              className="relative w-12 h-12 transition-transform duration-300 ease-out"
+              style={{
+                transform: isHoveringStack
+                  ? "rotateX(60deg) rotateZ(-40deg) scale(1.05)"
+                  : "rotateX(58deg) rotateZ(-45deg)",
+                transformStyle: "preserve-3d",
+              }}
+            >
+              {/* Layer 1: Base Substrate */}
+              <div
+                className="absolute inset-0 rounded-[3px] border border-[var(--text-muted)]/50 bg-[var(--bg-subtle)] transition-transform duration-300 ease-out"
+                style={{
+                  transform: isHoveringStack ? "translateZ(-22px)" : "translateZ(-14px)",
+                }}
+              />
+              {/* Layer 2: Bus Trace Plane */}
+              <div
+                className="absolute inset-0 rounded-[3px] border border-[var(--text-secondary)]/60 bg-[var(--bg-surface)] transition-transform duration-300 ease-out flex items-center justify-center"
+                style={{
+                  transform: isHoveringStack ? "translateZ(-4px)" : "translateZ(-3px)",
+                }}
+              >
+                <span className="w-6 h-[1px] bg-[var(--border-hairline)]" />
+              </div>
+              {/* Layer 3: Logic Core Die */}
+              <div
+                className="absolute inset-0 rounded-[3px] border border-[#141413] bg-[var(--accent)] transition-transform duration-300 ease-out flex items-center justify-center shadow-sm"
+                style={{
+                  transform: isHoveringStack ? "translateZ(15px)" : "translateZ(8px)",
+                }}
+              >
+                <span className="w-4 h-4 border border-[#141413]/75 rounded-[1px]" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

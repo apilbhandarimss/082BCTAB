@@ -11,17 +11,39 @@ interface ShowcaseModalProps {
   onClose: () => void;
 }
 
-export default function ShowcaseModal({ uid, studentName, isOwner, onClose }: ShowcaseModalProps) {
+export default function ShowcaseModal({
+  uid,
+  studentName,
+  isOwner,
+  onClose,
+}: ShowcaseModalProps) {
   const [html, setHtml] = useState<string>("");
   const [css, setCss] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [tab, setTab] = useState<"preview" | "edit">(isOwner ? "edit" : "preview");
+  const [mobileCodeLang, setMobileCodeLang] = useState<"html" | "css">("html");
   const [uploadError, setUploadError] = useState<string>("");
   const [successMsg, setSuccessMsg] = useState<string>("");
 
   const fileInputHtmlRef = useRef<HTMLInputElement>(null);
   const fileInputCssRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   useEffect(() => {
     async function loadShowcase() {
@@ -107,7 +129,7 @@ button:hover {
         css,
         updatedAt: new Date(),
       });
-      setSuccessMsg("Showcase saved successfully.");
+      setSuccessMsg("Showcase saved.");
       setTab("preview");
     } catch (err: any) {
       setUploadError(err.message || "Failed to save showcase.");
@@ -116,15 +138,26 @@ button:hover {
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, type: "html" | "css") => {
+  const handleFileUpload = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    type: "html" | "css"
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (type === "html" && !file.name.endsWith(".html") && file.type !== "text/html") {
+    if (
+      type === "html" &&
+      !file.name.endsWith(".html") &&
+      file.type !== "text/html"
+    ) {
       setUploadError("Please upload a valid .html file.");
       return;
     }
-    if (type === "css" && !file.name.endsWith(".css") && file.type !== "text/css") {
+    if (
+      type === "css" &&
+      !file.name.endsWith(".css") &&
+      file.type !== "text/css"
+    ) {
       setUploadError("Please upload a valid .css file.");
       return;
     }
@@ -141,7 +174,8 @@ button:hover {
       } else {
         setCss(text);
       }
-      setSuccessMsg(`${type.toUpperCase()} file loaded! Save to commit changes.`);
+      setUploadError("");
+      setSuccessMsg(`${type.toUpperCase()} file loaded. Save to publish.`);
     };
     reader.readAsText(file);
   };
@@ -184,99 +218,136 @@ button:hover {
   `;
 
   return (
-    <div className="fixed inset-0 bg-[#111111]/80 backdrop-blur-sm z-50 flex items-center justify-center p-6">
-      <div className="bg-[#FFFFFF] w-full max-w-5xl h-[85vh] border border-[#111111] flex flex-col relative animate-fade-in font-serif text-[#111111]">
-
+    <div
+      className="fixed inset-0 bg-[#141413]/60 backdrop-blur-xs z-50 flex items-center justify-center p-0 sm:p-6"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="bg-[var(--bg-canvas)] w-full max-w-5xl h-[100dvh] sm:h-[88vh] border-0 sm:border border-[var(--border-hairline)] rounded-none sm:rounded-lg shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="border-b border-[#E5E5E5] bg-[#FFFFFF] p-5 flex items-center justify-between">
-          <div>
-            <span className="block font-sans text-[9px] font-bold uppercase tracking-[0.2em] text-[#8A8A8A] mb-1">
-              STUDENT PRESENTATION BOX
+        <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 sm:px-5 py-3 sm:py-4 flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <span className="block text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--text-muted)] mb-0.5 truncate">
+              Personal HTML & CSS space
             </span>
-            <h2 className="text-2xl font-serif font-bold text-[#111111]">
-              {studentName}'s Showcase
+            <h2 className="font-serif text-lg sm:text-2xl font-semibold text-[var(--text-primary)] truncate">
+              {studentName}
             </h2>
-            <p className="text-xs italic text-[#8A8A8A] mt-1">
-              Rendered inside a secure, sandboxed container.
-            </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 shrink-0">
             <a
               href={`/showcase/${uid}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-1.5 px-3 py-1.5 text-[9px] font-sans font-bold uppercase tracking-widest border border-[#E5E5E5] hover:border-[#111111] text-[#8A8A8A] hover:text-[#111111] transition-colors rounded-[1px]"
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-surface)] rounded-md transition-colors"
             >
-              <ExternalLink className="w-3 h-3" />
-              Open Page
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Open page</span>
+              <span className="sm:hidden">Open</span>
             </a>
             <button
+              type="button"
               onClick={onClose}
-              className="p-2 border border-[#E5E5E5] hover:border-[#111111] bg-white transition-colors"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center p-2 border border-[var(--border-hairline)] hover:border-[var(--text-primary)] bg-[var(--bg-surface)] rounded-md transition-colors"
+              aria-label="Close showcase editor"
             >
-              <X className="w-5 h-5 text-[#111111]" />
+              <X className="w-4 h-4 text-[var(--text-primary)]" />
             </button>
           </div>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="border-b border-[#E5E5E5] bg-[#FDFDFD] px-5 py-2.5 flex items-center justify-between">
-          <div className="flex gap-2">
+        <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="inline-flex rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
             <button
+              type="button"
               onClick={() => setTab("preview")}
-              className={`px-4 py-1.5 text-[10px] border font-sans font-bold uppercase tracking-widest transition-all rounded-[1px] ${
+              className={`min-h-[34px] px-3 sm:px-3.5 py-1.5 text-xs font-medium rounded inline-flex items-center gap-1.5 transition-colors ${
                 tab === "preview"
-                  ? "bg-[#111111] text-[#F4C430] border-[#111111]"
-                  : "bg-white text-[#111111] border-[#E5E5E5] hover:border-[#111111]"
+                  ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
-              <Play className="w-3 h-3 inline-block mr-1.5" />
-              Live Preview
+              <Play className="w-3 h-3" />
+              <span>Live preview</span>
             </button>
             {isOwner && (
               <button
+                type="button"
                 onClick={() => setTab("edit")}
-                className={`px-4 py-1.5 text-[10px] border font-sans font-bold uppercase tracking-widest transition-all rounded-[1px] ${
+                className={`min-h-[34px] px-3 sm:px-3.5 py-1.5 text-xs font-medium rounded inline-flex items-center gap-1.5 transition-colors ${
                   tab === "edit"
-                    ? "bg-[#111111] text-[#F4C430] border-[#111111]"
-                    : "bg-white text-[#111111] border-[#E5E5E5] hover:border-[#111111]"
+                    ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                <Edit className="w-3 h-3 inline-block mr-1.5" />
-                Edit / Upload
+                <Edit className="w-3 h-3" />
+                <span>Edit source</span>
               </button>
             )}
           </div>
 
-          <div className="text-[10px] font-sans font-bold uppercase tracking-widest text-[#8A8A8A]">
-            {isOwner ? "⭐ Owner Mode" : "👁️ Viewer Mode"}
-          </div>
+          {tab === "edit" && (
+            <div className="md:hidden inline-flex rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
+              <button
+                type="button"
+                onClick={() => setMobileCodeLang("html")}
+                className={`min-h-[34px] px-3 py-1 text-xs font-mono font-medium rounded transition-colors ${
+                  mobileCodeLang === "html"
+                    ? "bg-[var(--bg-accent-soft)] text-[var(--text-primary)]"
+                    : "text-[var(--text-muted)]"
+                }`}
+              >
+                HTML
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileCodeLang("css")}
+                className={`min-h-[34px] px-3 py-1 text-xs font-mono font-medium rounded transition-colors ${
+                  mobileCodeLang === "css"
+                    ? "bg-[var(--bg-accent-soft)] text-[var(--text-primary)]"
+                    : "text-[var(--text-muted)]"
+                }`}
+              >
+                CSS
+              </button>
+            </div>
+          )}
+
+          <span className="hidden sm:inline text-xs text-[var(--text-muted)] font-medium">
+            {isOwner ? "Owner mode" : "Viewer mode"}
+          </span>
         </div>
 
         {/* Content Body */}
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 flex overflow-hidden min-h-0">
           {loading ? (
-            <div className="flex-1 flex items-center justify-center font-sans text-xs uppercase tracking-widest text-[#8A8A8A]">
-              Loading Showcase...
+            <div className="flex-1 flex items-center justify-center text-sm text-[var(--text-muted)]">
+              Loading showcase...
             </div>
           ) : tab === "preview" ? (
-            <div className="flex-1 bg-[#FFFFFF] relative p-1">
+            <div className="flex-1 bg-white relative">
               <iframe
                 title="Student Showcase"
                 srcDoc={srcDoc}
                 sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-                className="w-full h-full border-0 bg-[#FFFFFF]"
+                className="w-full h-full border-0 bg-white"
               />
             </div>
           ) : (
-            <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
+            <div className="flex-1 flex flex-col md:flex-row overflow-hidden min-h-0">
               {/* HTML Editor */}
-              <div className="flex-1 flex flex-col border-b md:border-b-0 md:border-r border-[#E5E5E5] overflow-hidden">
-                <div className="p-3 bg-[#F9F9F9] border-b border-[#E5E5E5] flex items-center justify-between font-sans">
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-[#8A8A8A]">HTML Source</span>
-                  <label className="text-[9px] uppercase tracking-widest font-bold bg-white border border-[#E5E5E5] hover:border-[#111111] px-2.5 py-1 cursor-pointer flex items-center gap-1.5 transition-all rounded-[1px]">
+              <div
+                className={`flex-1 flex-col border-b md:border-b-0 md:border-r border-[var(--border-hairline)] overflow-hidden min-h-0 ${
+                  mobileCodeLang === "html" ? "flex" : "hidden md:flex"
+                }`}
+              >
+                <div className="px-4 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex items-center justify-between shrink-0">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">HTML</span>
+                  <label className="min-h-[32px] text-xs font-medium bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-primary)] px-2.5 py-1 rounded cursor-pointer inline-flex items-center gap-1.5 transition-colors">
                     <Upload className="w-3 h-3" />
-                    Upload File
+                    <span>Upload .html</span>
                     <input
                       type="file"
                       ref={fileInputHtmlRef}
@@ -289,18 +360,22 @@ button:hover {
                 <textarea
                   value={html}
                   onChange={(e) => setHtml(e.target.value)}
-                  className="flex-1 p-3 font-mono text-xs bg-[#111111] text-[#FFFFFF] outline-none resize-none overflow-y-auto"
+                  className="flex-1 p-4 font-mono text-xs bg-[#141413] text-[#FAF9F6] outline-none resize-none overflow-y-auto leading-relaxed"
                   placeholder="<!-- Write custom HTML here -->"
                 />
               </div>
 
               {/* CSS Editor */}
-              <div className="flex-1 flex flex-col overflow-hidden">
-                <div className="p-3 bg-[#F9F9F9] border-b border-[#E5E5E5] flex items-center justify-between font-sans">
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-[#8A8A8A]">CSS Styles</span>
-                  <label className="text-[9px] uppercase tracking-widest font-bold bg-white border border-[#E5E5E5] hover:border-[#111111] px-2.5 py-1 cursor-pointer flex items-center gap-1.5 transition-all rounded-[1px]">
+              <div
+                className={`flex-1 flex-col overflow-hidden min-h-0 ${
+                  mobileCodeLang === "css" ? "flex" : "hidden md:flex"
+                }`}
+              >
+                <div className="px-4 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex items-center justify-between shrink-0">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">CSS</span>
+                  <label className="min-h-[32px] text-xs font-medium bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-primary)] px-2.5 py-1 rounded cursor-pointer inline-flex items-center gap-1.5 transition-colors">
                     <Upload className="w-3 h-3" />
-                    Upload File
+                    <span>Upload .css</span>
                     <input
                       type="file"
                       ref={fileInputCssRef}
@@ -313,7 +388,7 @@ button:hover {
                 <textarea
                   value={css}
                   onChange={(e) => setCss(e.target.value)}
-                  className="flex-1 p-3 font-mono text-xs bg-[#111111] text-[#FFFFFF] outline-none resize-none overflow-y-auto"
+                  className="flex-1 p-4 font-mono text-xs bg-[#141413] text-[#FAF9F6] outline-none resize-none overflow-y-auto leading-relaxed"
                   placeholder="/* Write custom CSS here */"
                 />
               </div>
@@ -323,39 +398,39 @@ button:hover {
 
         {/* Footer */}
         {(uploadError || successMsg || tab === "edit") && (
-          <div className="border-t border-[#E5E5E5] p-4 flex flex-wrap items-center justify-between bg-[#FDFDFD] gap-2">
-            <div className="flex items-center gap-2">
+          <div className="border-t border-[var(--border-hairline)] px-4 sm:px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex flex-wrap items-center justify-between bg-[var(--bg-surface)] gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
               {uploadError && (
-                <div className="text-red-600 text-xs flex items-center gap-1 font-sans font-bold uppercase tracking-wider">
-                  <AlertCircle className="w-4 h-4 text-red-600" />
-                  {uploadError}
+                <div className="text-red-700 dark:text-red-300 text-xs flex items-center gap-1.5 font-medium">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-red-700 dark:text-red-400" />
+                  <span>{uploadError}</span>
                 </div>
               )}
               {successMsg && (
-                <div className="text-green-700 text-xs flex items-center gap-1 font-sans font-bold uppercase tracking-wider">
-                  <Check className="w-4 h-4 text-green-600" />
-                  {successMsg}
+                <div className="text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-1.5 font-medium">
+                  <Check className="w-4 h-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                  <span>{successMsg}</span>
                 </div>
               )}
               {!uploadError && !successMsg && tab === "edit" && (
-                <span className="text-xs italic text-[#8A8A8A]">
-                  You can edit the markup code directly or upload standard static documents.
+                <span className="hidden sm:inline text-xs text-[var(--text-muted)]">
+                  Edit your HTML and CSS directly or upload static files (500KB max).
                 </span>
               )}
             </div>
 
             {tab === "edit" && (
               <button
+                type="button"
                 onClick={handleSave}
                 disabled={saving}
-                className="bg-[#111111] text-[#F4C430] hover:bg-[#F4C430] hover:text-[#111111] px-6 py-2.5 text-xs font-sans font-bold uppercase tracking-widest disabled:opacity-50 transition-all rounded-[2px]"
+                className="w-full sm:w-auto min-h-[40px] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] px-5 py-2 text-xs font-medium disabled:opacity-50 transition-colors rounded-md"
               >
-                {saving ? "Saving Changes..." : "Save Showcase"}
+                {saving ? "Saving..." : "Save & preview"}
               </button>
             )}
           </div>
         )}
-
       </div>
     </div>
   );

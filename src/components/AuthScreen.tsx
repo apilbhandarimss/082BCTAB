@@ -9,14 +9,19 @@ import {
   sendEmailVerification,
   User,
 } from "firebase/auth";
-import { doc, setDoc, getDoc } from "firebase/firestore";
+import { doc, getDoc, collection, query, where, getDocs } from "firebase/firestore";
 import { auth, db } from "../lib/firebase";
-import { parsePcampusEmail, validatePcampusEmail } from "../utils/helpers";
-import { Key, Mail, User as UserIcon, ShieldAlert, Sparkles, HelpCircle, MailCheck, ArrowLeft } from "lucide-react";
+import { validatePcampusEmail } from "../utils/helpers";
+import { Key, Mail, User as UserIcon, ShieldAlert, MailCheck, ArrowLeft } from "lucide-react";
 
 interface AuthScreenProps {
   onSuccess: () => void;
   onBack?: () => void;
+}
+
+interface AccessCheckResult {
+  allowed: boolean;
+  permissionBlocked?: boolean;
 }
 
 export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
@@ -28,46 +33,66 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
   const [loading, setLoading] = useState(false);
-
-  // NEW: tracks a signed-out-but-not-yet-verified user so we can offer
-  // a "resend verification email" action without asking them to log in again.
   const [pendingUser, setPendingUser] = useState<User | null>(null);
 
-  const validateAccess = async (userEmail: string): Promise<boolean> => {
-    // 1. Direct Pattern Validation
-    if (validatePcampusEmail(userEmail)) {
-      return true;
+  const validateAccess = async (userEmail: string): Promise<AccessCheckResult> => {
+    const trimmed = userEmail.trim();
+    const lowered = trimmed.toLowerCase();
+
+    if (validatePcampusEmail(trimmed)) {
+      return { allowed: true };
     }
 
-    // 2. Exception Email list check
     try {
-      const docRef = doc(db, "exceptionEmails", userEmail.toLowerCase());
-      const docSnap = await getDoc(docRef);
-      return docSnap.exists();
-    } catch (err) {
+      const lowerSnap = await getDoc(doc(db, "exceptionEmails", lowered));
+      if (lowerSnap.exists()) {
+        return { allowed: true };
+      }
+      if (trimmed !== lowered) {
+        const rawSnap = await getDoc(doc(db, "exceptionEmails", trimmed));
+        if (rawSnap.exists()) {
+          return { allowed: true };
+        }
+      }
+
+      // Fallback check if exception was stored with random doc id and email field
+      try {
+        const q = query(collection(db, "exceptionEmails"), where("email", "==", lowered));
+        const qSnap = await getDocs(q);
+        if (!qSnap.empty) {
+          return { allowed: true };
+        }
+      } catch {
+        // Ignore list query permission errors when unauthenticated
+      }
+
+      return { allowed: false };
+    } catch (err: any) {
+      if (err?.code === "permission-denied") {
+        return { allowed: false, permissionBlocked: true };
+      }
       console.error("Error reading exceptions list:", err);
-      return false;
+      return { allowed: false };
     }
   };
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setSuccessMsg("");
     setLoading(true);
 
     const targetEmail = email.trim().toLowerCase();
 
     try {
-      // Validate access
-      const hasAccess = await validateAccess(targetEmail);
-      if (!hasAccess) {
-        throw new Error(
-          "Unrecognized credentials. Only Pulchowk Campus BCT students (rolls 001-048) or approved exception addresses are authorized to access."
-        );
-      }
-
       if (isRegister) {
-        // Create user
+        const access = await validateAccess(targetEmail);
+        if (!access.allowed && !access.permissionBlocked) {
+          throw new Error(
+            "Only Pulchowk Campus BCT emails (rolls 001–048) or approved exception addresses can register."
+          );
+        }
+
         const credential = await createUserWithEmailAndPassword(auth, targetEmail, password);
         const user = credential.user;
 
@@ -77,48 +102,36 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
           console.error("Failed to send verification email:", verifErr);
         }
 
-        // IMPORTANT: we deliberately do NOT create the "users" or "roles"
-        // Firestore documents here anymore. Doing so at signup meant every
-        // unverified account showed up immediately in the Profiles roster
-        // for everyone else, since ProfilesView fetches the whole "users"
-        // collection with no verification filter.
-        //
-        // Instead, those documents get created the first time this person
-        // logs in AFTER verifying (see fetchProfileAndRole in App.tsx,
-        // which only runs once isVerified is true). Until then, this
-        // account simply doesn't exist anywhere visible.
-
-        // IMPORTANT: we do NOT sign out here. Firebase already signed this
-        // account in the instant it was created — App.tsx's onAuthStateChanged
-        // listener is the single gate that decides what to show a signed-in-
-        // but-unverified user (its own blank "Verify your email" screen).
-        // Signing out here used to race against that: App.tsx would show its
-        // verify screen for a split second, then this signOut() would flip
-        // it back to the login form. Just let onSuccess() hand off — App.tsx
-        // takes it from here.
         onSuccess();
         return;
-      } else {
-        // Log in. Verification is no longer checked/enforced here —
-        // App.tsx's onAuthStateChanged listener is the single gate that
-        // decides portal vs. blank verify screen. Checking it here too
-        // caused a race: this signOut() would fire a split second AFTER
-        // App.tsx had already rendered the portal for the briefly-valid
-        // session, causing the flash you saw.
-        await signInWithEmailAndPassword(auth, targetEmail, password);
       }
+
+      // Sign in first so authenticated context exists when checking exceptionEmails
+      const credential = await signInWithEmailAndPassword(auth, targetEmail, password);
+      const signedInUser = credential.user;
+
+      if (signedInUser.emailVerified) {
+        const access = await validateAccess(signedInUser.email || targetEmail);
+        if (!access.allowed && !access.permissionBlocked) {
+          await signOut(auth);
+          throw new Error(
+            "Only Pulchowk Campus BCT emails (rolls 001–048) or approved exception addresses can sign in."
+          );
+        }
+      }
+
       onSuccess();
     } catch (err: any) {
       console.error("Auth error:", err);
-      let errMsg = err.message || "An authentication error occurred.";
+      let errMsg = err.message || "Authentication failed.";
       if (err.code === "auth/email-already-in-use") {
-        errMsg = "This email is already registered. Please sign in instead.";
+        errMsg = "This email is already registered. Try signing in instead.";
       } else if (err.code === "auth/invalid-credential") {
-        errMsg = "Invalid email or password combination.";
+        errMsg = "Incorrect email or password.";
       } else if (err.code === "auth/weak-password") {
         errMsg = "Password must be at least 6 characters long.";
       } else if (err.code === "auth/operation-not-allowed") {
-        errMsg = "Email/Password sign-in is not enabled in Firebase. Please enable 'Email/Password' in the Firebase Auth console.";
+        errMsg = "Email/password sign-in is not enabled in Firebase Authentication.";
       }
       setError(errMsg);
     } finally {
@@ -126,8 +139,6 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
     }
   };
 
-  // NEW: resend the verification link for whoever the last blocked
-  // sign-in/sign-up attempt belonged to.
   const handleResendVerification = async () => {
     if (!pendingUser) return;
     setLoading(true);
@@ -137,7 +148,7 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
       setSuccessMsg("Verification email resent. Check your inbox and spam folder.");
     } catch (err: any) {
       console.error("Resend verification error:", err);
-      setError("Couldn't resend the email right now. Try again in a minute.");
+      setError("Could not resend the verification email right now. Please try again shortly.");
     } finally {
       setLoading(false);
     }
@@ -152,28 +163,28 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
     const targetEmail = email.trim().toLowerCase();
 
     if (!targetEmail) {
-      setError("Please enter your official email address first.");
+      setError("Please enter your campus email address first.");
       setLoading(false);
       return;
     }
 
     try {
-      const hasAccess = await validateAccess(targetEmail);
-      if (!hasAccess) {
+      const access = await validateAccess(targetEmail);
+      if (!access.allowed && !access.permissionBlocked) {
         throw new Error(
-          "Access denied. Only registered exception addresses or BCT Pulchowk Campus emails (rolls 001-048) are allowed."
+          "Only Pulchowk Campus BCT emails (rolls 001–048) or approved exception addresses are allowed."
         );
       }
 
       await sendPasswordResetEmail(auth, targetEmail);
-      setSuccessMsg("Password reset link sent! Check your email inbox & spam folder.");
+      setSuccessMsg("Password reset link sent. Check your inbox and spam folder.");
     } catch (err: any) {
       console.error("Password reset error:", err);
-      let errMsg = err.message || "An error occurred while sending password reset email.";
+      let errMsg = err.message || "Could not send password reset email.";
       if (err.code === "auth/user-not-found") {
         errMsg = "No account found with this email address.";
       } else if (err.code === "auth/invalid-email") {
-        errMsg = "Please enter a valid official email address.";
+        errMsg = "Please enter a valid email address.";
       }
       setError(errMsg);
     } finally {
@@ -183,6 +194,7 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
 
   const handleGoogleAuth = async () => {
     setError("");
+    setSuccessMsg("");
     setLoading(true);
     const provider = new GoogleAuthProvider();
 
@@ -191,62 +203,24 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
       const user = result.user;
       const userEmail = user.email || "";
 
-      const hasAccess = await validateAccess(userEmail);
-      if (!hasAccess) {
-        // Log them out immediately if domain check fails
+      const access = await validateAccess(userEmail);
+      if (!access.allowed && !access.permissionBlocked) {
         await signOut(auth);
         throw new Error(
-          "Access denied. Only registered exception addresses or BCT Pulchowk Campus emails (rolls 001-048) are allowed."
+          "Access restricted to Pulchowk Campus BCT emails (rolls 001–048) or approved exception addresses."
         );
       }
 
-      // NOTE: verification is intentionally NOT checked here anymore —
-      // App.tsx's onAuthStateChanged listener is the single gate.
-      // Google accounts are verified by Google already in nearly all
-      // cases; App.tsx will show the blank verify screen for the rare
-      // edge case where it isn't, with no race/flash.
-
-      // Check if profile exists; if not, initialize — but only for
-      // verified accounts, for the same reason as the register flow above.
-      const userRef = doc(db, "users", user.uid);
-      const userSnap = await getDoc(userRef);
-
-      if (!userSnap.exists() && user.emailVerified) {
-        const parsed = parsePcampusEmail(userEmail);
-        const studentName = user.displayName || parsed?.name || "BCT Student";
-        const rollNumber = parsed?.rollNumber || "";
-        const batchYear = parsed?.batchYear || "";
-
-        await setDoc(userRef, {
-          uid: user.uid,
-          name: studentName,
-          email: userEmail,
-          skills: [],
-          socials: {},
-          rollNumber,
-          batchYear,
-          photoURL: user.photoURL || `https://api.dicebear.com/7.x/identicon/svg?seed=${user.uid}`,
-          createdAt: new Date(),
-        });
-
-        const role = userEmail === "082bct013.apil@pcampus.edu.np" ? "admin" : "student";
-        await setDoc(doc(db, "roles", user.uid), {
-          uid: user.uid,
-          email: userEmail,
-          role,
-          grantedBy: "system",
-          grantedAt: new Date(),
-        });
-      }
-
+      // Profile & role creation is handled in one place by App.tsx onAuthStateChanged
+      // to avoid concurrent writes racing on roles/{uid}.
       onSuccess();
     } catch (err: any) {
       console.error("Google Auth error:", err);
       let errMsg = err.message || "Failed to sign in with Google.";
       if (err.code === "auth/popup-closed-by-user") {
-        errMsg = "Google Sign-In popup was closed before completing. Please try again.";
+        errMsg = "Google Sign-In was closed before completing.";
       } else if (err.code === "auth/operation-not-allowed") {
-        errMsg = "Google Sign-In is not enabled in Firebase. Please enable 'Google' provider in the Firebase Auth console.";
+        errMsg = "Google Sign-In is not enabled in Firebase Authentication.";
       }
       setError(errMsg);
     } finally {
@@ -255,46 +229,46 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#FDFDFD] flex flex-col items-center justify-center p-6">
-      <div className="w-full max-w-md border border-[#E5E5E5] hover:border-[#111111] p-8 bg-white transition-all duration-300">
+    <div className="min-h-[100dvh] bg-[var(--bg-canvas)] flex flex-col items-center justify-center p-4 sm:p-6 animate-view-enter">
+      <div className="w-full max-w-md border border-[var(--border-hairline)] rounded-lg p-5 sm:p-8 bg-[var(--bg-surface)] shadow-[var(--card-shadow)]">
         {onBack && (
           <button
             type="button"
             onClick={onBack}
-            className="mb-4 inline-flex items-center gap-1.5 text-[10px] font-sans font-bold uppercase tracking-widest text-[#8A8A8A] hover:text-[#111111] transition-colors"
+            className="mb-5 min-h-[36px] inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Back to Home
           </button>
         )}
 
-        {/* Brand Banner */}
-        <div className="text-center mb-8 border-b border-[#E5E5E5] pb-6">
-          <div className="inline-block bg-[#111111] text-[#F4C430] text-[10px] font-sans font-extrabold uppercase tracking-[0.2em] px-3 py-1.5 mb-3">
-            PULCHOWK BCT
-          </div>
-          <h2 className="text-3xl font-serif font-bold text-[#111111] leading-none">
-            Class Portal Auth
-          </h2>
-          <p className="text-sm italic text-[#8A8A8A] mt-2">
-            Secure workspace and directory gate
+        <div className="mb-6 pb-5 border-b border-[var(--border-hairline)]">
+          <p className="font-mono text-[11px] font-medium text-[var(--text-muted)] mb-2">
+            Pulchowk Campus · BCT 082
+          </p>
+          <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] tracking-tight">
+            {isReset ? "Reset password" : isRegister ? "Create student account" : "Sign in to Portal"}
+          </h1>
+          <p className="text-sm text-[var(--text-muted)] mt-1.5">
+            {isReset
+              ? "We will send a recovery link to your campus inbox."
+              : "For verified BCT students and approved guests."}
           </p>
         </div>
 
         {error && (
-          <div className="border border-red-500 bg-red-50 text-red-700 p-4 mb-6 text-xs font-sans uppercase tracking-wide leading-relaxed flex items-start gap-2">
-            <ShieldAlert className="w-5 h-5 flex-shrink-0 text-red-600 mt-0.5" />
+          <div className="border border-red-300 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200 rounded-md p-3.5 mb-5 text-xs leading-relaxed flex items-start gap-2.5">
+            <ShieldAlert className="w-4 h-4 shrink-0 text-red-600 dark:text-red-400 mt-0.5" />
             <div className="flex-1">
-              <p className="font-bold">{error}</p>
-              {/* NEW: resend button appears whenever we have a blocked, unverified user on hand */}
+              <p className="font-medium">{error}</p>
               {pendingUser && (
                 <button
                   type="button"
                   onClick={handleResendVerification}
                   disabled={loading}
-                  className="mt-2 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest underline hover:no-underline disabled:opacity-50"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold underline hover:no-underline disabled:opacity-50"
                 >
-                  <MailCheck className="w-3 h-3" />
+                  <MailCheck className="w-3.5 h-3.5" />
                   Resend verification email
                 </button>
               )}
@@ -303,16 +277,16 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
         )}
 
         {successMsg && (
-          <div className="border border-green-500 bg-green-50 text-green-800 p-4 mb-6 text-xs font-sans uppercase tracking-wide leading-relaxed">
-            <p className="font-bold">{successMsg}</p>
+          <div className="border border-emerald-300 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 rounded-md p-3.5 mb-5 text-xs leading-relaxed">
+            <p className="font-medium">{successMsg}</p>
             {pendingUser && (
               <button
                 type="button"
                 onClick={handleResendVerification}
                 disabled={loading}
-                className="mt-2 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest underline hover:no-underline disabled:opacity-50"
+                className="mt-2 inline-flex items-center gap-1 text-xs font-semibold underline hover:no-underline disabled:opacity-50"
               >
-                <MailCheck className="w-3 h-3" />
+                <MailCheck className="w-3.5 h-3.5" />
                 Resend verification email
               </button>
             )}
@@ -320,37 +294,33 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
         )}
 
         {isReset ? (
-          /* Password Reset Form */
           <form onSubmit={handlePasswordReset} className="space-y-4">
             <div>
-              <label className="block text-[9px] uppercase font-bold tracking-widest mb-1 text-[#8A8A8A] font-sans">
-                Official Email Address
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                Campus or Exception Email
               </label>
-              <div className="relative font-sans">
-                <Mail className="absolute left-3 top-3 w-4 h-4 text-[#8A8A8A]" />
+              <div className="relative">
+                <Mail className="absolute left-3 top-2.5 w-4 h-4 text-[var(--text-muted)]" />
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="082bct013.apil@pcampus.edu.np"
-                  className="w-full pl-9 pr-3 py-2.5 border border-[#E5E5E5] bg-[#F9F9F9] focus:bg-white text-xs outline-none focus:border-[#111111] transition-all"
+                  className="w-full pl-9 pr-3 py-2 border border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--text-primary)] transition-colors"
                 />
               </div>
-              <span className="text-[9px] text-[#8A8A8A] font-sans block mt-1 uppercase tracking-wider">
-                We'll send a password recovery link to your official email.
-              </span>
             </div>
 
             <button
               type="submit"
               disabled={loading}
-              className="w-full bg-[#111111] text-[#F4C430] hover:bg-[#F4C430] hover:text-[#111111] py-3 text-xs font-sans font-bold uppercase tracking-widest transition-all rounded-[2px] disabled:opacity-50"
+              className="w-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] py-2.5 text-sm font-medium rounded-md transition-colors disabled:opacity-50"
             >
-              {loading ? "Sending Link..." : "Send Reset Link"}
+              {loading ? "Sending link..." : "Send reset link"}
             </button>
 
-            <div className="mt-6 text-center">
+            <div className="pt-2 text-center">
               <button
                 type="button"
                 onClick={() => {
@@ -358,59 +328,58 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
                   setError("");
                   setSuccessMsg("");
                 }}
-                className="text-[10px] text-[#8A8A8A] font-sans uppercase font-bold tracking-widest hover:text-[#111111] transition-all hover:underline"
+                className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
               >
-                Back to Sign In
+                Back to sign in
               </button>
             </div>
           </form>
         ) : (
-          /* Email & Password Form */
           <>
             <form onSubmit={handleEmailAuth} className="space-y-4">
               {isRegister && (
                 <div>
-                  <label className="block text-[9px] uppercase font-bold tracking-widest mb-1 text-[#8A8A8A] font-sans">
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                     Full Name
                   </label>
-                  <div className="relative font-sans">
-                    <UserIcon className="absolute left-3 top-3 w-4 h-4 text-[#8A8A8A]" />
+                  <div className="relative">
+                    <UserIcon className="absolute left-3 top-2.5 w-4 h-4 text-[var(--text-muted)]" />
                     <input
                       type="text"
                       required
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      placeholder="Apil Sharma"
-                      className="w-full pl-9 pr-3 py-2.5 border border-[#E5E5E5] bg-[#F9F9F9] focus:bg-white text-xs outline-none focus:border-[#111111] transition-all uppercase tracking-wider"
+                      placeholder="Apil Bhandari"
+                      className="w-full pl-9 pr-3 py-2 border border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--text-primary)] transition-colors"
                     />
                   </div>
                 </div>
               )}
 
               <div>
-                <label className="block text-[9px] uppercase font-bold tracking-widest mb-1 text-[#8A8A8A] font-sans">
-                  Official Email Address
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                  Campus or Exception Email
                 </label>
-                <div className="relative font-sans">
-                  <Mail className="absolute left-3 top-3 w-4 h-4 text-[#8A8A8A]" />
+                <div className="relative">
+                  <Mail className="absolute left-3 top-2.5 w-4 h-4 text-[var(--text-muted)]" />
                   <input
                     type="email"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="082bct013.apil@pcampus.edu.np"
-                    className="w-full pl-9 pr-3 py-2.5 border border-[#E5E5E5] bg-[#F9F9F9] focus:bg-white text-xs outline-none focus:border-[#111111] transition-all"
+                    className="w-full pl-9 pr-3 py-2 border border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--text-primary)] transition-colors"
                   />
                 </div>
-                <span className="text-[9px] text-[#8A8A8A] font-sans block mt-1 uppercase tracking-wider">
-                  Format: {'{batch}bct{roll}.{name}@pcampus.edu.np'} (Rolls: 001–048)
-                </span>
+                <p className="text-[11px] text-[var(--text-muted)] mt-1 font-mono">
+                  Format: {"{batch}bct{roll}.{name}@pcampus.edu.np"} (001–048)
+                </p>
               </div>
 
               <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="block text-[9px] uppercase font-bold tracking-widest text-[#8A8A8A] font-sans">
-                    Access Password
+                <div className="flex justify-between items-center mb-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                    Password
                   </label>
                   {!isRegister && (
                     <button
@@ -420,21 +389,21 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
                         setError("");
                         setSuccessMsg("");
                       }}
-                      className="text-[9px] text-[#8A8A8A] uppercase font-bold tracking-widest hover:text-[#111111] transition-all hover:underline"
+                      className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
                     >
-                      Forgot Password?
+                      Forgot password?
                     </button>
                   )}
                 </div>
-                <div className="relative font-sans">
-                  <Key className="absolute left-3 top-3 w-4 h-4 text-[#8A8A8A]" />
+                <div className="relative">
+                  <Key className="absolute left-3 top-2.5 w-4 h-4 text-[var(--text-muted)]" />
                   <input
                     type="password"
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full pl-9 pr-3 py-2.5 border border-[#E5E5E5] bg-[#F9F9F9] focus:bg-white text-xs outline-none focus:border-[#111111] transition-all"
+                    className="w-full pl-9 pr-3 py-2 border border-[var(--border-hairline)] rounded-md bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--text-primary)] transition-colors"
                   />
                 </div>
               </div>
@@ -442,28 +411,25 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full bg-[#111111] text-[#F4C430] hover:bg-[#F4C430] hover:text-[#111111] py-3 text-xs font-sans font-bold uppercase tracking-widest transition-all rounded-[2px] disabled:opacity-50"
+                className="w-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] py-2.5 text-sm font-medium rounded-md transition-colors disabled:opacity-50"
               >
-                {loading ? "Verifying Credentials..." : isRegister ? "Sign Up & Register" : "Login to Portal"}
+                {loading ? "Signing in..." : isRegister ? "Create account" : "Sign in"}
               </button>
             </form>
 
-            {/* Divider */}
             <div className="relative flex py-5 items-center">
-              <div className="flex-grow border-t border-[#E5E5E5]"></div>
-              <span className="flex-shrink mx-4 text-[9px] text-[#8A8A8A] uppercase font-bold tracking-widest font-sans">
-                Or Use
-              </span>
-              <div className="flex-grow border-t border-[#E5E5E5]"></div>
+              <div className="flex-grow border-t border-[var(--border-hairline)]" />
+              <span className="flex-shrink mx-3 text-xs text-[var(--text-muted)]">or</span>
+              <div className="flex-grow border-t border-[var(--border-hairline)]" />
             </div>
 
-            {/* Google Quick Sign in */}
             <button
+              type="button"
               onClick={handleGoogleAuth}
               disabled={loading}
-              className="w-full bg-white text-[#111111] border border-[#E5E5E5] hover:border-[#111111] py-2.5 text-xs font-sans font-bold uppercase tracking-widest hover:bg-[#F9F9F9] transition-all flex items-center justify-center gap-2 rounded-[2px]"
+              className="w-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:border-[var(--text-primary)] py-2.5 text-sm font-medium rounded-md hover:bg-[var(--bg-canvas)] transition-colors flex items-center justify-center gap-2.5 disabled:opacity-50"
             >
-              <svg className="w-4 h-4" viewBox="0 0 24 24">
+              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                 <path
                   fill="#EA4335"
                   d="M12 5.04c1.62 0 3.08.56 4.22 1.65l3.16-3.16C17.43 1.68 14.9 1 12 1 7.35 1 3.39 3.65 1.5 7.5l3.61 2.8C6.01 7.02 8.78 5.04 12 5.04z"
@@ -481,28 +447,27 @@ export default function AuthScreen({ onSuccess, onBack }: AuthScreenProps) {
                   d="M12 23c3.24 0 5.97-1.08 7.96-2.91l-3.61-2.8c-1.11.75-2.52 1.2-4.35 1.2-3.22 0-5.99-1.98-6.89-5.26l-3.61 2.8C3.39 20.35 7.35 23 12 23z"
                 />
               </svg>
-              Sign In with Campus Google
+              <span>Continue with Google</span>
             </button>
 
-            {/* Toggle Mode */}
             <div className="mt-6 text-center">
               <button
+                type="button"
                 onClick={() => {
                   setIsRegister(!isRegister);
                   setError("");
                   setSuccessMsg("");
                   setPendingUser(null);
                 }}
-                className="text-[10px] text-[#8A8A8A] font-sans uppercase font-bold tracking-widest hover:text-[#111111] transition-all hover:underline"
+                className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
               >
                 {isRegister
-                  ? "Already have an account? Sign In"
-                  : "New BCT Student? Register/Sign Up here"}
+                  ? "Already have an account? Sign in"
+                  : "New BCT student? Create an account"}
               </button>
             </div>
           </>
         )}
-
       </div>
     </div>
   );
