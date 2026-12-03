@@ -4,7 +4,7 @@ A digital workspace and portal designed specifically for the BCT (Computer Engin
 
 ---
 
-## 🎨 Design System & Philosophy
+##  Design System & Philosophy
 
 - **Vibe**: Warm, classic, modern. Structured like an elegant digital directory or yearbook.
 - **Palette**:
@@ -17,7 +17,7 @@ A digital workspace and portal designed specifically for the BCT (Computer Engin
 
 ---
 
-## 🔐 Authentication, Authorization, & Security
+## Authentication, Authorization, & Security
 
 ### 1. Email Patterns & Authorization
 Only verified students under the department domain pattern can register:
@@ -43,7 +43,7 @@ To ensure scripts are allowed inside student-uploaded custom showcases (`html` +
 
 ---
 
-## 🚀 Setting Up & Deploying
+## Setting Up & Deploying
 
 ### Firestore Security Rules Deployment
 To deploy the security rules included in `/firestore.rules`:
