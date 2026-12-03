@@ -205,10 +205,10 @@ export default function HomeView({ onNavigate, isAuthenticated }: HomeViewProps)
               }}
             />
 
-            {/* Plane 2: Brass intermediate framing plate */}
+            {/* Plane 2: Neutral intermediate framing plate */}
             <div
               aria-hidden="true"
-              className="hidden sm:block absolute inset-1.5 translate-x-1.5 translate-y-1.5 rounded-lg border border-[var(--accent)]/45 bg-[var(--bg-accent-soft)]/50 transition-transform duration-200 ease-out"
+              className="hidden sm:block absolute inset-1.5 translate-x-1.5 translate-y-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] transition-transform duration-200 ease-out"
               style={{
                 transform: `rotateX(${tilt.rx * 0.72}deg) rotateY(${tilt.ry * 0.72}deg) translateZ(-12px)`,
               }}
